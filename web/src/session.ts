@@ -61,6 +61,8 @@ export class Session {
    * マイクを使用し続けないように、ページでも時間を計測する。
    */
   private connectionTimer = 0;
+  /** 応答した継続の確認の期限(performance.now() の値)。この時刻までに届く確認は、応答済みの確認の再送である。 */
+  private answeredConfirmUntil = 0;
   /** WebSocket の切断中に作成したメッセージ。通話への復帰後に送信する。 */
   private queue: Message[] = [];
 
@@ -129,6 +131,7 @@ export class Session {
   continueCall(): void {
     if (!this.callId) return;
     this.sendInCall({ type: "call.continue", callId: this.callId });
+    this.answeredConfirmUntil = this.state.call?.confirmUntil ?? 0;
     this.updateCall({ confirmUntil: null });
   }
 
@@ -153,6 +156,10 @@ export class Session {
       case "call.ended":
         return this.handleEnded(message.reason);
       case "call.confirm":
+        // 切断中の応答はサーバーに届いていない場合があるため、表示せずにもう一度応答する。
+        if (performance.now() < this.answeredConfirmUntil) {
+          return this.sendInCall({ type: "call.continue", callId: this.callId });
+        }
         return this.updateCall({ confirmUntil: performance.now() + message.timeoutSeconds * 1000 });
       case "rtc.offer":
         return this.rtc?.acceptOffer(message.sdp);
@@ -176,6 +183,7 @@ export class Session {
   private startCall({ callId, iceServers, peerName }: MessageOf<"call.started">): void {
     if (this.state.phase !== "standby" || !this.microphone) return;
     this.callId = callId;
+    this.answeredConfirmUntil = 0;
     this.startConnectionTimer(CONNECT_TIMEOUT, "connect_timeout");
     let wasConnected = false;
     this.rtc = new RtcCall(iceServers, this.microphone, {

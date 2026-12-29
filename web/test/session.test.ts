@@ -49,6 +49,11 @@ function advanceOffline(ms: number) {
     if (socket().readyState === 0) socket().drop();
   }
 }
+/** 再接続に成功するまで進める。 */
+function reconnect() {
+  while (socket().readyState !== 0) vi.advanceTimersByTime(500);
+  socket().open();
+}
 
 class FakeTrack extends EventTarget {
   enabled = true;
@@ -160,5 +165,47 @@ describe("接続の時間制限", () => {
     socket().open();
     expect(session.current).toMatchObject({ phase: "standby", notice: null });
     expect(socket().sent.map((message) => message.type)).toEqual(["viewer.standby"]);
+  });
+});
+
+describe("継続の確認", () => {
+  const confirm = (timeoutSeconds: number) =>
+    socket().receive({ type: "call.confirm", callId: "c-1", timeoutSeconds });
+
+  it("WebSocket の切断中に応答した場合は、再送された確認を表示せずに応答する", async () => {
+    await startCall();
+    confirm(60);
+    socket().drop();
+    session.continueCall();
+    reconnect();
+    confirm(58);
+    expect(session.current.call!.confirmUntil).toBeNull();
+    expect(socket().sent.map((message) => message.type)).toContain("call.continue");
+  });
+
+  it("サーバーに届かなかった応答を、確認の再送を受信したときにもう一度送信する", async () => {
+    await startCall();
+    confirm(60);
+    session.continueCall();
+    socket().drop();
+    reconnect();
+    const answers = () => socket().sent.filter((message) => message.type === "call.continue").length;
+    expect(answers()).toBe(0);
+    confirm(55);
+    expect(answers()).toBe(1);
+    expect(session.current.call!.confirmUntil).toBeNull();
+  });
+
+  it("応答していない確認の再送と、次の確認は表示する", async () => {
+    await startCall();
+    confirm(60);
+    socket().drop();
+    reconnect();
+    confirm(55);
+    expect(session.current.call!.confirmUntil).not.toBeNull();
+    session.continueCall();
+    vi.advanceTimersByTime(60 * 60_000);
+    confirm(60);
+    expect(session.current.call!.confirmUntil).not.toBeNull();
   });
 });
