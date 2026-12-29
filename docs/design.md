@@ -2,7 +2,7 @@
 
 - 作成日: 2026-12-29
 - 更新日: 2026-12-29
-- 状態: 実装と実機確認は未着手
+- 状態: 第1段階の作業順序1と2(プロトコル、サーバー、閲覧ページ)は実装済み。Android アプリの実装、Cloudflare へのデプロイ、実機確認は未着手
 - 対象: 第1段階(音声通話と画面閲覧)を詳細に、第2段階は概要のみ記載
 
 ## 1. 目的と範囲
@@ -124,6 +124,8 @@ sequenceDiagram
     B->>S: rtc.answer
     S->>A: rtc.answer
     A-->>B: rtc.ice を双方向に交換(サーバー経由)
+    A->>S: call.state(connected)
+    B->>S: call.state(connected)
     Note over A,B: 音声通話を開始
     Note over A: 確認画面を自動で表示し、親が許可<br>(任意の設定を行った端末では省略)
     A->>S: screen.state(sharing)
@@ -155,9 +157,10 @@ JSON 形式で、共通項目は `v`(プロトコルの版、初版は 1)、`typ
 | type | 送信元 | 内容 |
 |---|---|---|
 | `viewer.standby` | 子 | 待機の開始と解除 |
-| `viewer.presence` | サーバー | 待機中の子の有無と表示名を親に通知 |
+| `viewer.presence` | サーバー | 待機中の子の有無(`standby`)、表示名、別の端末がサポート中かどうか(`busy`)を親に通知 |
 | `call.start` | 親 | 通話の開始を要求。待機中の子がいる場合に自動で送信 |
-| `call.started` | サーバー | 通話の成立。`iceServers` を含む |
+| `call.started` | サーバー | 通話の成立。`iceServers` と相手の表示名(`peerName`)を含む |
+| `call.state` | 親・子 | ICE の接続状態(`connected` / `disconnected`)をサーバーに報告 |
 | `call.confirm` / `call.continue` | サーバー / 子 | 継続の確認、継続の応答 |
 | `call.end` / `call.ended` | 親・子 / サーバー | 終了の要求、終了の通知(理由を含む) |
 | `call.resume` | 親・子 | WebSocket 再接続後の復帰 |
@@ -182,6 +185,17 @@ stateDiagram-v2
     ended --> [*]
 ```
 
+サーバーは ICE の状態を検知できないため、ICE の接続と切断による遷移と、30秒・60秒の時間制限は、親と子が送信する `call.state` を条件とする。
+
+- `connecting` から `active` へは、親または子のどちらかが `connected` を報告した時点で遷移する。
+- `reconnecting` へは、どちらかが `disconnected` を報告した時点で遷移する。切断を報告した側がすべて `connected` を報告すると `active` に戻る。
+- 親と子の両方の WebSocket が60秒以上切断された場合は、`call.state` を受信できないため、ICE の状態にかかわらず通話を終了する。片方だけの切断では通話を継続する。
+
+次の場合は WebRTC の接続が失われているため、前の通話を終了し、新しい通話に置き換える。どちらの場合も、置き換えのための親の操作は必要ない。
+
+- 親がアプリを開き直し、`callId` を失った状態で `call.start` を送信した場合。子の待機は維持する。
+- 子が通話中のページを再読み込みし、もう一度「待機する」を押した場合。親アプリは、続けて届く `viewer.presence` を受けて `call.start` を送信する。
+
 画面共有の状態(`off` / `sharing`)は通話の状態とは別に管理する。画面共有が止まっても音声通話は継続する。
 
 通話できるのは同時に1台だけとする。別の端末がアプリを開いた場合は、サポート中であることを表示する。
@@ -205,19 +219,22 @@ stateDiagram-v2
 
 - WebSocket Hibernation API を使用し、待機中の Duration 課金を発生させない。`setTimeout` は休止を妨げるため、時間制限には Alarm を使用する。
 - 子の待機状態は、待機を宣言した WebSocket が接続中であることを条件とする。閲覧ページを閉じると待機は解除される。
-- 死活確認は `setWebSocketAutoResponse()` で応答する。
+- 待機できるのは、子1人につき1ページとする。別のページで待機すると、前のページの WebSocket を終了コード `4001` で閉じる(通話中のページは閉じない)。待機が複数残っていると、通話の終了後に親アプリが自動で再び接続するためである。
+- 死活確認は `setWebSocketAutoResponse()` で応答する。クライアントは30秒ごとに送信する。サーバーは、最後の死活確認から150秒が経過した子を待機中として扱わない。ブラウザが背面のページのタイマーを1分間隔まで遅らせる場合があるため、余裕を持たせる。
 - 休止とコードの更新に備え、通話の状態は SQLite に保存する。
 
 | テーブル | 主な列 |
 |---|---|
 | `devices` | `id`、`name`、`token_hash`、`created_at`、`last_seen_at`、`revoked_at` |
 | `pairing_codes` | `code_hash`、`expires_at`、`failed_attempts` |
-| `calls` | `id`、`device_id`、`state`、`started_at`、`ended_at`、`end_reason` |
+| `viewers` | `email`、`display_name`、`last_standby_at` |
+| `calls` | `id`、`device_id`、`viewer_email`、`state`、`started_at`、`ended_at`、`end_reason`、ICE の切断と時間制限の時刻、再接続時に再送する画面と音声の状態 |
 
 ### TURN の認証情報
 
 - 通話の成立時に `generate-ice-servers` を親用と子用に1回ずつ呼び出し、`call.started` で配布する。
 - 有効期間(TTL)は4時間とし、通話の上限3時間より長くする。
+- 認証情報を取得できない場合は、通話を中止せずに STUN だけで開始し、子に `error`(`turn_unavailable`)で通知する。直接通信で接続できる可能性があるためである。
 - `TURN_KEY_ID` と `TURN_KEY_API_TOKEN` は Worker の secret に保存し、アプリとブラウザには渡さない。
 
 ## 6. Android アプリの設計
@@ -439,7 +456,7 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 3. Workers Builds で GitHub リポジトリを連携する。
 4. Android の署名鍵を作成し、保管する。
 
-具体的な手順は、作業順序2の完了時に `docs/setup.md` として作成する。
+1〜3の具体的な手順は [setup.md](setup.md) を参照する。4の手順は、Android アプリの実装時に作成する。
 
 ## 13. 未決定事項
 
@@ -447,6 +464,7 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 |---|---|---|
 | Android のパッケージ名 | 配布後に変更できないため、所有者が指定する | 作業順序3の開始前 |
 | 親の端末の遠隔更新 | 第1段階は手動。その後、Google Play の内部テスト配布を検討する | 第2段階の開始前 |
+| 親の端末の権限不足を子に通知するメッセージ | 第6章の警告に使用する。親が送信するメッセージを第4章に追加し、不足している項目を含める | 作業順序4の開始前 |
 | 一番新しい端末の機種と OS | Android 15 以降なら、第6章の動作の違いを両方の端末で確認する | 作業順序4の開始前 |
 
 ## 14. 根拠と未確認の事項

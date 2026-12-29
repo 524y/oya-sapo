@@ -1,0 +1,212 @@
+import { expect } from "@playwright/test";
+import {
+  expectAudio, expectInCall, expectVideo, interceptSignaling, openPages, pair, pairByApi, startStandby, test,
+} from "./helpers.ts";
+
+test("待機 → 自動接続 → 音声と映像の送受信 → 終了", async ({ browser }) => {
+  const { viewer, parent, errors, close } = await openPages(browser);
+  await pair(viewer, parent, "母のスマホ");
+
+  await startStandby(viewer);
+  // 親の操作は「アプリを開く」と「開始」だけ。
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await expect(viewer.getByRole("heading", { name: "母のスマホ" })).toBeVisible();
+  await expect(parent.getByRole("status")).toHaveText("太郎さんとつながっています");
+  // 画面共有の開始前から、双方向の音声が届く。
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+  await expect(viewer.getByText("「開始」を押すように伝えてください")).toBeVisible();
+
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+  await expect(viewer.locator("#screen-off")).toBeHidden();
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(viewer.getByText("通話を終了しました。")).toBeVisible();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  // 待機は自動で解除され、マイクも停止する。
+  await expect(viewer.getByRole("button", { name: "待機する" })).toBeEnabled();
+  expect(await viewer.locator("#voice").evaluate((audio: HTMLAudioElement) => audio.srcObject)).toBeNull();
+  // 親のアプリが開いたままでも、子が待機するまでは再び接続しない。
+  await expect(parent.getByRole("status")).toHaveText("太郎さんの準備を待っています");
+  await parent.waitForTimeout(1000);
+  await expect(parent.getByRole("status")).toHaveText("太郎さんの準備を待っています");
+  expect(errors).toEqual([]);
+  await close();
+});
+
+test("親が先にアプリを開いた場合は、待機を始めた時点で自動的に接続する", async ({ browser }) => {
+  const { viewer, parent, errors, close } = await openPages(browser);
+  await pairByApi(viewer, parent, "父のタブレット");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expect(parent.getByRole("status")).toContainText("の準備を待っています");
+  await startStandbyAndConnect();
+
+  await parent.getByRole("button", { name: "終了" }).click();
+  await expect(viewer.getByText("相手の端末で「終了」が押されました。")).toBeVisible();
+  // 親がアプリを閉じずに待っていれば、子の操作だけで再び接続できる。
+  await startStandbyAndConnect();
+  await viewer.getByRole("button", { name: "終了" }).click();
+  expect(errors).toEqual([]);
+  await close();
+
+  async function startStandbyAndConnect() {
+    await viewer.getByLabel("相手の端末に表示する名前").fill("太郎");
+    await viewer.getByRole("button", { name: "待機する" }).click();
+    await expectInCall(viewer, parent);
+  }
+});
+
+test("待機を解除すると接続しない", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await viewer.getByRole("button", { name: "待機を解除する" }).click();
+  await expect(viewer.getByRole("button", { name: "待機する" })).toBeEnabled();
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expect(parent.getByRole("status")).toHaveText("太郎さんの準備を待っています");
+  await close();
+});
+
+test("通話中の操作: ミュート、音量、画面共有の再開依頼、電話中の表示", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+
+  await viewer.getByRole("button", { name: "マイクをミュート" }).click();
+  await expect(parent.locator("#peer-muted")).toHaveText("ミュート");
+  await viewer.getByRole("button", { name: "ミュートを解除" }).click();
+  await expect(parent.locator("#peer-muted")).toHaveText("有効");
+
+  await expect(viewer.locator("#volume-value")).toHaveText("70%");
+  await viewer.getByRole("slider").fill("85");
+  await expect(parent.locator("#volume")).toHaveText("85");
+
+  await parent.getByRole("button", { name: "画面をロック" }).click();
+  await expect(viewer.getByText("相手の端末がロックされたため")).toBeVisible();
+  await expect(viewer.locator("#call-status")).toHaveText("通話中");
+  await viewer.getByRole("button", { name: "画面共有の再開を依頼する" }).click();
+  await expect(parent.getByRole("status")).toHaveText("画面共有の確認画面を表示しています");
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+
+  await parent.getByRole("button", { name: "電話を着信" }).click();
+  await expect(viewer.getByText("相手は電話の通話中です")).toBeVisible();
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await close();
+});
+
+test("WebSocket が切断されても通話を継続し、復帰する。ICE restart にも応答する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+
+  signaling.blocked = true;
+  await signaling.route!.close({ code: 1011 });
+  await expect(viewer.getByText("サーバーとの接続が切れました")).toBeVisible();
+  await Promise.all([expectAudio(viewer), expectVideo(viewer)]);
+  // 切断中の親の状態の変化と、子の操作は、復帰後に反映される。
+  await parent.getByRole("button", { name: "電話を着信" }).click();
+  await viewer.getByRole("slider").fill("40");
+  signaling.blocked = false;
+  await expect(viewer.getByText("サーバーとの接続が切れました")).toBeHidden();
+  expect(signaling.sent.filter((m) => m.type === "call.resume")).toHaveLength(1);
+  await expect(viewer.getByText("相手は電話の通話中です")).toBeVisible();
+  await expect(parent.locator("#volume")).toHaveText("40");
+
+  const answers = () => signaling.sent.filter((m) => m.type === "rtc.answer").length;
+  const before = answers();
+  await parent.getByRole("button", { name: "ICE restart" }).click();
+  await expect.poll(answers).toBeGreaterThan(before);
+  await expectInCall(viewer, parent);
+  await Promise.all([expectAudio(viewer), expectAudio(parent), expectVideo(viewer)]);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});
+
+test("継続の確認に応答すると、通話を続ける", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+
+  // 60分後の通知を再現する。時間の計測はサーバーの単体テストで確認する。
+  const callId = signaling.sent.find((m) => m.type === "rtc.answer")!.callId;
+  signaling.route!.send(JSON.stringify({ v: 1, type: "call.confirm", callId, timeoutSeconds: 60 }));
+  const dialog = viewer.getByRole("dialog", { name: "通話を続けますか" });
+  await expect(dialog).toBeVisible();
+  await viewer.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "続ける" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => signaling.sent.filter((m) => m.type === "call.continue")).toEqual([{ v: 1, type: "call.continue", callId }]);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await close();
+});
+
+test("通話中に閲覧ページを開き直しても、親の操作なしで再び接続する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  viewer.on("dialog", (dialog) => void dialog.accept());
+  await viewer.reload();
+  await viewer.getByRole("button", { name: "待機する" }).click();
+  await expectInCall(viewer, parent);
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await close();
+});
+
+for (const { name, reopenWhile, serverNotices } of [
+  { name: "子の WebSocket の復帰後", reopenWhile: "resumed", serverNotices: true },
+  { name: "子の WebSocket の切断中", reopenWhile: "disconnected", serverNotices: true },
+  { name: "子の WebSocket の切断をサーバーが検知する前", reopenWhile: "disconnected", serverNotices: false },
+]) {
+  test(`${name}に親がアプリを開き直しても、子の操作なしで再び接続する`, async ({ browser }) => {
+    const { viewer, parent, close } = await openPages(browser);
+    const signaling = await interceptSignaling(viewer);
+    await pairByApi(viewer, parent);
+    await startStandby(viewer);
+    await parent.getByRole("button", { name: "アプリを開く" }).click();
+    await expectInCall(viewer, parent);
+
+    const banner = viewer.getByText("サーバーとの接続が切れました");
+    const restore = async () => {
+      signaling.blocked = false;
+      await expect.poll(() => signaling.sent.filter((m) => m.type === "call.resume").length).toBe(1);
+    };
+    await signaling.disconnect({ serverNotices });
+    await expect(banner).toBeVisible();
+    if (reopenWhile === "resumed") {
+      await restore();
+      await expect(banner).toBeHidden();
+    }
+    await parent.reload();
+    await parent.getByRole("button", { name: "アプリを開く" }).click();
+    await expect(parent.getByRole("status")).toHaveText(
+      serverNotices && reopenWhile === "disconnected" ? "太郎さんの準備を待っています" : /接続しています|つながっています/,
+    );
+    if (reopenWhile === "disconnected") await restore();
+
+    await expectInCall(viewer, parent);
+    await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+    await viewer.getByRole("button", { name: "終了" }).click();
+    await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+    await close();
+  });
+}

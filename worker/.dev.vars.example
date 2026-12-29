@@ -1,0 +1,6 @@
+# ローカルの wrangler dev(wrangler.dev.jsonc)では、次の値は不要。
+# 本番と同じ認証をローカルで確認する場合だけ、.dev.vars にコピーして値を設定する。
+ACCESS_TEAM_DOMAIN=
+ACCESS_AUD=
+TURN_KEY_ID=
+TURN_KEY_API_TOKEN=

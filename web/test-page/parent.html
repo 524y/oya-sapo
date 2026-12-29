@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>親役のテストページ</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="./parent.ts"></script>
+  </head>
+  <body>
+    <h1>親役のテストページ</h1>
+    <p>ローカル開発と E2E テスト専用です。本番の成果物には含まれません。</p>
+    <form id="pair-form">
+      <label>ペアリングコード <input id="code" inputmode="numeric" required /></label>
+      <label>端末名 <input id="name" required /></label>
+      <button>登録する</button>
+    </form>
+    <button id="open" disabled>アプリを開く</button>
+    <button id="allow-screen" disabled>開始(画面共有を許可)</button>
+    <button id="lock-screen" disabled>画面をロック</button>
+    <button id="phone-call" disabled>電話を着信</button>
+    <button id="ice-restart" disabled>ICE restart</button>
+    <button id="end" disabled>終了</button>
+    <p id="status" role="status">未登録</p>
+    <p>前回の終了理由: <span id="end-reason">なし</span></p>
+    <p>端末の音量: <span id="volume">70</span></p>
+    <p>子のマイク: <span id="peer-muted">有効</span></p>
+    <canvas id="canvas" width="360" height="720"></canvas>
+    <audio id="voice" autoplay></audio>
+  </body>
+</html>

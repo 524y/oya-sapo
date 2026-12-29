@@ -1,0 +1,11 @@
+{
+  "name": "@oya-sapo/protocol",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./testdata/*": "./testdata/*" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": { "typescript": "7.1.2", "vitest": "5.1.2" }
+}
