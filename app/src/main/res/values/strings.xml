@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">oya-sapo</string>
+
+    <!-- 子の表示名。%1$s は閲覧ページで入力した名前 -->
+    <string name="viewer_name">%1$sさん</string>
+    <string name="viewer_name_unknown">ご家族</string>
+
+    <!-- 起動後の画面 -->
+    <string name="status_connecting">つないでいます</string>
+    <string name="status_offline">インターネットにつながっていません</string>
+    <string name="status_waiting">%1$sの準備を待っています</string>
+    <string name="status_busy">ほかの端末で使っています。終わるまで、このままお待ちください</string>
+    <string name="status_starting">%1$sとつないでいます</string>
+    <string name="status_in_call">%1$sとつながっています</string>
+    <string name="status_reconnecting">%1$sとつなぎ直しています</string>
+    <string name="status_ending">終了しました</string>
+    <string name="status_replaced">つながりが切れました。アプリを開き直してください</string>
+    <string name="status_revoked">この端末は登録されていません。ご家族に連絡してください</string>
+    <string name="status_microphone">声を届けるために、マイクの許可が必要です</string>
+    <string name="allow_microphone">許可する</string>
+    <string name="end_call">終了</string>
+    <string name="open_settings">設定を開く</string>
+
+    <!-- 端末の登録 -->
+    <string name="pairing_title">端末の登録</string>
+    <string name="pairing_description">閲覧ページの「端末を追加」を押すと表示される、8桁のコードを入力してください。</string>
+    <string name="pairing_code">ペアリングコード</string>
+    <string name="pairing_name">端末名(例: 母のスマホ)</string>
+    <string name="pairing_submit">登録する</string>
+    <string name="pairing_submitting">登録しています</string>
+    <string name="pairing_invalid_code">コードが正しくないか、期限が切れています。閲覧ページで新しいコードを発行して、入力し直してください。</string>
+    <string name="pairing_invalid_name">端末名を40文字以内で入力してください。</string>
+    <string name="pairing_rate_limited">試した回数が多すぎます。1分ほど待ってから、もう一度押してください。</string>
+    <string name="pairing_unavailable">サーバーに接続できませんでした。インターネットの接続を確認して、もう一度押してください。</string>
+
+    <!-- 設定 -->
+    <string name="settings_title">設定</string>
+    <string name="settings_device_name">端末名: %1$s</string>
+    <string name="settings_version">アプリのバージョン: %1$s</string>
+    <string name="settings_pair_again">登録し直す</string>
+    <string name="close">閉じる</string>
+
+    <!-- 通話中の通知 -->
+    <string name="notification_channel">通話中の表示</string>
+</resources>

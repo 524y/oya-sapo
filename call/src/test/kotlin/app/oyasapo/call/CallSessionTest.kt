@@ -387,6 +387,30 @@ class CallSessionTest {
             assertEquals(1000, phone.socket.closeCode)
             assertFalse(phone.loop.hasPendingTasks)
         }
+
+        @Test
+        @DisplayName("端末を登録し直すと、通話を終了してから接続を終了する")
+        fun closesDuringCall() {
+            phone.startCall()
+            phone.socket.take()
+            phone.session.close()
+            assertEquals(listOf(CallEnd("c-1")), phone.socket.take())
+            assertEquals(SessionState.Closed, phone.state)
+            assertFalse(phone.audio.active)
+            assertTrue(phone.rtc.closed)
+            assertEquals(1000, phone.socket.closeCode)
+            assertFalse(phone.loop.hasPendingTasks)
+        }
+
+        @Test
+        @DisplayName("発信の途中で端末を登録し直すと、応答を待たずに接続を終了する")
+        fun closesWhileStarting() {
+            phone.connect()
+            phone.session.close()
+            assertEquals(SessionState.Closed, phone.state)
+            assertEquals(1000, phone.socket.closeCode)
+            assertFalse(phone.loop.hasPendingTasks)
+        }
     }
 
     @Nested

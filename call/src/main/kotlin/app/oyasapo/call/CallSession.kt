@@ -154,6 +154,14 @@ class CallSession(
         publish()
     }
 
+    /** 通話中の場合は終了し、接続を終了する。端末を登録し直したときに呼び出す。 */
+    fun close() {
+        visible = false
+        call?.let { send(CallEnd(it.id)) }
+        disconnect()
+        publish()
+    }
+
     private fun connect() {
         stopped = null
         connectFailed = false

@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "oya-sapo"
-include(":call")
+include(":app", ":call")

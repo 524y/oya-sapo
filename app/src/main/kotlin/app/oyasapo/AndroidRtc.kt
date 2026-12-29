@@ -1,0 +1,141 @@
+package app.oyasapo
+
+import android.content.Context
+import android.util.Log
+import app.oyasapo.call.RtcConnection
+import app.oyasapo.call.protocol.IceServer
+import org.webrtc.AddIceObserver
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.IceCandidate
+import org.webrtc.Logging
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpTransceiver.RtpTransceiverDirection
+import org.webrtc.RtpTransceiver.RtpTransceiverInit
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.audio.JavaAudioDeviceModule
+import app.oyasapo.call.protocol.IceCandidate as Candidate
+
+/** stream-webrtc-android による WebRTC の接続を作成する。 */
+class AndroidRtcFactory(context: Context) : RtcConnection.Factory {
+    private val factory: PeerConnectionFactory
+
+    init {
+        val options = PeerConnectionFactory.InitializationOptions.builder(context)
+        // 配布版では、WebRTC の内部のログを出力しない。
+        if (!BuildConfig.DEBUG) options.setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)
+        PeerConnectionFactory.initialize(options.createInitializationOptions())
+        factory = PeerConnectionFactory.builder()
+            // 端末がハードウェアのエコー除去とノイズ抑制に対応している場合は、それを使用する(既定の動作)。
+            .setAudioDeviceModule(JavaAudioDeviceModule.builder(context).createAudioDeviceModule())
+            // 最初の offer に映像のコーデックを含めるために指定する。
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(null, true, true))
+            .createPeerConnectionFactory()
+    }
+
+    override fun create(iceServers: List<IceServer>, listener: RtcConnection.Listener): RtcConnection =
+        AndroidRtcConnection(factory, iceServers, listener)
+}
+
+private class AndroidRtcConnection(
+    factory: PeerConnectionFactory,
+    iceServers: List<IceServer>,
+    private val listener: RtcConnection.Listener,
+) : RtcConnection {
+    private val audioSource = factory.createAudioSource(
+        MediaConstraints().apply {
+            for (name in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl")) {
+                mandatory += MediaConstraints.KeyValuePair(name, "true")
+            }
+        },
+    )
+    private val microphone = factory.createAudioTrack("microphone", audioSource)
+    private val connection = checkNotNull(
+        factory.createPeerConnection(PeerConnection.RTCConfiguration(iceServers.map(::convert)), Observer()),
+    ) { "WebRTC の接続を作成できませんでした" }
+
+    init {
+        connection.addTransceiver(microphone, RtpTransceiverInit(RtpTransceiverDirection.SEND_RECV))
+        // 画面共有の開始時に再ネゴシエーションを行わないように、映像も最初の offer に含める。
+        connection.addTransceiver(
+            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiverInit(RtpTransceiverDirection.SEND_ONLY),
+        )
+    }
+
+    override val localSdp: String? get() = connection.localDescription?.description
+
+    override fun createOffer(iceRestart: Boolean) {
+        if (iceRestart) connection.restartIce()
+        connection.setLocalDescription(SetObserver("setLocalDescription") { listener.onOfferReady() })
+    }
+
+    override fun setAnswer(sdp: String) = connection.setRemoteDescription(
+        SetObserver("setRemoteDescription") {}, SessionDescription(SessionDescription.Type.ANSWER, sdp),
+    )
+
+    override fun addCandidate(candidate: Candidate) = connection.addIceCandidate(
+        IceCandidate(candidate.sdpMid.orEmpty(), candidate.sdpMLineIndex ?: -1, candidate.candidate),
+        object : AddIceObserver {
+            override fun onAddSuccess() = Unit
+
+            // ICE restart より前の古い candidate。接続には影響しない。
+            override fun onAddFailure(error: String?) = Unit
+        },
+    )
+
+    override fun close() {
+        connection.dispose()
+        microphone.dispose()
+        audioSource.dispose()
+    }
+
+    private fun convert(server: IceServer) = PeerConnection.IceServer.builder(server.urls)
+        .setUsername(server.username.orEmpty())
+        .setPassword(server.credential.orEmpty())
+        .createIceServer()
+
+    private inner class Observer : PeerConnection.Observer {
+        override fun onIceCandidate(candidate: IceCandidate) =
+            listener.onCandidate(Candidate(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex))
+
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+            if (state == PeerConnection.IceGatheringState.COMPLETE) listener.onCandidate(null)
+        }
+
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+            Log.i(TAG, "ICE の状態: $state")
+            when (state) {
+                PeerConnection.IceConnectionState.CONNECTED,
+                PeerConnection.IceConnectionState.COMPLETED -> RtcConnection.State.CONNECTED
+                PeerConnection.IceConnectionState.DISCONNECTED -> RtcConnection.State.DISCONNECTED
+                PeerConnection.IceConnectionState.FAILED -> RtcConnection.State.FAILED
+                else -> null
+            }?.let(listener::onStateChange)
+        }
+
+        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+        override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
+        override fun onAddStream(stream: MediaStream) = Unit
+        override fun onRemoveStream(stream: MediaStream) = Unit
+        override fun onDataChannel(channel: DataChannel) = Unit
+        override fun onRenegotiationNeeded() = Unit
+    }
+
+    private class SetObserver(private val name: String, private val onSuccess: () -> Unit) : SdpObserver {
+        override fun onSetSuccess() = onSuccess()
+
+        // error には SDP の一部が含まれる場合があるため、ログに出力しない。
+        override fun onSetFailure(error: String?) {
+            Log.w(TAG, "WebRTC の処理に失敗しました: $name")
+        }
+
+        override fun onCreateSuccess(description: SessionDescription?) = Unit
+        override fun onCreateFailure(error: String?) = onSetFailure(error)
+    }
+}
