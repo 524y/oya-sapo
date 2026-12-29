@@ -239,10 +239,11 @@ stateDiagram-v2
 
 ## 6. Android アプリの設計
 
-### 対応バージョン
+### パッケージ名と対応バージョン
 
 | 項目 | 値 | 理由 |
 |---|---|---|
+| `applicationId`、`namespace` | `app.oyasapo` | 所有者の決定。配布後は変更できない |
 | `minSdk` | 29(Android 10) | AQUOS sense4 の発売時の OS |
 | `targetSdk` | 36(Android 16) | 37 にすると、LAN 内の直接通信に `ACCESS_LOCAL_NETWORK` の許可が必要になる |
 | ABI | `arm64-v8a`、`armeabi-v7a` | 実機向け |
@@ -268,10 +269,10 @@ Android 11 以降では、数か月使用していないアプリの権限が自
 
 ### PC での任意の設定(確認画面の省略)
 
-画面共有の確認画面を省略したい端末だけ、PC から次のコマンドを一度実行する。`<package>` は確定したパッケージ名に置き換える。
+画面共有の確認画面を省略したい端末だけ、PC から次のコマンドを一度実行する。
 
 ```bash
-adb shell appops set <package> PROJECT_MEDIA allow
+adb shell appops set app.oyasapo PROJECT_MEDIA allow
 ```
 
 - TeamViewer などの遠隔サポートアプリでも使われている方法だが、公式ドキュメントには記載がない。機能するかを実機で確認する。
@@ -409,8 +410,18 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 | Android アプリ | 署名済みの APK を作成し、子が親の端末に送り、端末上でインストールする |
 
 - 署名鍵を失うと、インストール済みのアプリを更新できなくなる。リポジトリには含めず、バックアップを保管する。
-- Google の開発者確認は、2027年から対象地域が拡大される予定である。少数の端末に配布する開発者向けの限定配布アカウントで登録する。
 - 離れて暮らす親の端末を更新する方法は未決定である(第13章を参照)。
+
+### Google の開発者確認への対応
+
+2027年から、Google Play 以外で配布するアプリも、開発者、パッケージ名、署名鍵の登録が必要になる。対象は Android 8 以降の認定端末で、日本での開始日は公式ドキュメントに記載がない。
+
+登録しない場合は、親の端末で開発者向けの設定、再起動、24時間の待機が必要になり、この設定が無効な端末ではアプリの更新も失敗する。親の操作を増やさないため、**限定配布アカウント**で登録する。
+
+- 費用は無料で、身分証明書の提出は不要である。配布できる端末は50台までである。
+- `app.oyasapo` と、署名鍵の SHA-256 フィンガープリントを登録する。パッケージ名の登録は原則として先着順のため、署名鍵の作成後すぐに行う。
+- 端末ごとに、QR コードまたはリンクによる登録と、端末上での同意が必要になる。日本で適用された後は、第3章の初期設定にこの手順を追加する。
+- adb によるインストールは対象外である。
 
 ## 11. テスト
 
@@ -455,14 +466,14 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 2. Zero Trust を有効にし、Access の application と Public path override を設定する。
 3. Workers Builds で GitHub リポジトリを連携する。
 4. Android の署名鍵を作成し、保管する。
+5. Google の限定配布アカウントを作成し、パッケージ名と署名鍵を登録する(第10章を参照)。
 
-1〜3の具体的な手順は [setup.md](setup.md) を参照する。4の手順は、Android アプリの実装時に作成する。
+1〜3の具体的な手順は [setup.md](setup.md) を参照する。4と5の手順は、Android アプリの実装時に作成する。
 
 ## 13. 未決定事項
 
 | 項目 | 推奨案 | 決定の期限 |
 |---|---|---|
-| Android のパッケージ名 | 配布後に変更できないため、所有者が指定する | 作業順序3の開始前 |
 | 親の端末の遠隔更新 | 第1段階は手動。その後、Google Play の内部テスト配布を検討する | 第2段階の開始前 |
 | 親の端末の権限不足を子に通知するメッセージ | 第6章の警告に使用する。親が送信するメッセージを第4章に追加し、不足している項目を含める | 作業順序4の開始前 |
 | 一番新しい端末の機種と OS | Android 15 以降なら、第6章の動作の違いを両方の端末で確認する | 作業順序4の開始前 |
@@ -482,6 +493,9 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 - [Android: 使用していないアプリの制限](https://developer.android.com/topic/performance/app-hibernation)
 - [`PROJECT_MEDIA` の使用例(TeamViewer Community)](https://community.teamviewer.com/English/discussion/105147/have-to-allow-each-time-with-host-app)
 - [Android: 開発者確認の FAQ](https://developer.android.com/developer-verification/guides/faq)
+- [Android: 限定配布アカウント](https://developer.android.com/developer-verification/guides/limited-distribution)
+- [Android: パッケージ名の登録](https://developer.android.com/developer-verification/guides/android-developer-console)
+- [Android: アプリケーション ID の規則](https://developer.android.com/build/configure-app-module)
 - [Android 15 の制限付き設定(Android Authority)](https://androidauthority.com/android-15-restricted-settings-sideloading-3481098)
 - [Cloudflare: TURN の FAQ](https://developers.cloudflare.com/realtime/turn/faq/)
 - [Cloudflare: TURN の認証情報](https://developers.cloudflare.com/realtime/turn/generate-credentials/)
@@ -494,6 +508,8 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 
 ### 未確認の事項
 
+- 開発者確認の日本での開始日と、インストール済みのアプリへの影響。
+- 一度も配布していないパッケージ名を、限定配布アカウントで事前に登録できるか。
 - AQUOS sense4 の SIM フリー版(SH-M15)が Android 12 に更新できるか。
 - `PROJECT_MEDIA` の許可で確認画面が省略されるか。再起動後と更新後も維持されるか。
 - `workers.dev` のホスト名で Public path override を使用できるか。
