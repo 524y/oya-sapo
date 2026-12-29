@@ -124,6 +124,8 @@ sequenceDiagram
     B->>S: rtc.answer
     S->>A: rtc.answer
     A-->>B: rtc.ice を双方向に交換(サーバー経由)
+    A->>S: call.state(connected)
+    B->>S: call.state(connected)
     Note over A,B: 音声通話を開始
     Note over A: 確認画面を自動で表示し、親が許可<br>(任意の設定を行った端末では省略)
     A->>S: screen.state(sharing)
@@ -155,9 +157,10 @@ JSON 形式で、共通項目は `v`(プロトコルの版、初版は 1)、`typ
 | type | 送信元 | 内容 |
 |---|---|---|
 | `viewer.standby` | 子 | 待機の開始と解除 |
-| `viewer.presence` | サーバー | 待機中の子の有無と表示名を親に通知 |
+| `viewer.presence` | サーバー | 待機中の子の有無(`standby`)、表示名、別の端末がサポート中かどうか(`busy`)を親に通知 |
 | `call.start` | 親 | 通話の開始を要求。待機中の子がいる場合に自動で送信 |
-| `call.started` | サーバー | 通話の成立。`iceServers` を含む |
+| `call.started` | サーバー | 通話の成立。`iceServers` と相手の表示名(`peerName`)を含む |
+| `call.state` | 親・子 | ICE の接続状態(`connected` / `disconnected`)をサーバーに報告 |
 | `call.confirm` / `call.continue` | サーバー / 子 | 継続の確認、継続の応答 |
 | `call.end` / `call.ended` | 親・子 / サーバー | 終了の要求、終了の通知(理由を含む) |
 | `call.resume` | 親・子 | WebSocket 再接続後の復帰 |
@@ -181,6 +184,11 @@ stateDiagram-v2
     active --> ended: 終了操作・上限時間
     ended --> [*]
 ```
+
+サーバーは ICE の状態を検知できないため、ICE の接続と切断による遷移と、30秒・60秒の時間制限は、親と子が送信する `call.state` を条件とする。
+
+- `connecting` から `active` へは、親または子のどちらかが `connected` を報告した時点で遷移する。
+- `reconnecting` へは、どちらかが `disconnected` を報告した時点で遷移する。切断を報告した側がすべて `connected` を報告すると `active` に戻る。
 
 画面共有の状態(`off` / `sharing`)は通話の状態とは別に管理する。画面共有が止まっても音声通話は継続する。
 
@@ -212,7 +220,8 @@ stateDiagram-v2
 |---|---|
 | `devices` | `id`、`name`、`token_hash`、`created_at`、`last_seen_at`、`revoked_at` |
 | `pairing_codes` | `code_hash`、`expires_at`、`failed_attempts` |
-| `calls` | `id`、`device_id`、`state`、`started_at`、`ended_at`、`end_reason` |
+| `viewers` | `email`、`display_name`、`last_standby_at` |
+| `calls` | `id`、`device_id`、`viewer_email`、`state`、`started_at`、`ended_at`、`end_reason`、ICE の切断と時間制限の時刻、再接続時に再送する画面と音声の状態 |
 
 ### TURN の認証情報
 
