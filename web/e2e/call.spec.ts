@@ -341,3 +341,51 @@ test("ページの処理が長時間停止した後に再開しても、待機�
   await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
   await close();
 });
+
+test("子の回線が60秒間切断されると、マイクを停止して終了し、待機すると再び接続する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await viewer.clock.install();
+  await viewer.addInitScript(() => {
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await getUserMedia(constraints);
+      Object.assign(window, { microphone: stream.getAudioTracks()[0] });
+      return stream;
+    };
+  });
+  const microphone = () =>
+    viewer.evaluate(() => (window as unknown as { microphone: MediaStreamTrack }).microphone.readyState);
+  await parent.addInitScript(() => {
+    const Original = window.RTCPeerConnection;
+    window.RTCPeerConnection = class extends Original {
+      constructor(configuration?: RTCConfiguration) {
+        super(configuration);
+        Object.assign(window, { peerConnection: this });
+      }
+    };
+  });
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+
+  // WebRTC と WebSocket の両方を切断する。サーバーと親は切断を検知しない。
+  await signaling.disconnect({ serverNotices: false });
+  await parent.evaluate(() => (window as unknown as { peerConnection: RTCPeerConnection }).peerConnection.close());
+  await expect(viewer.getByText("接続が切れました。自動で再接続しています。")).toBeVisible();
+  expect(await microphone()).toBe("live");
+  await viewer.clock.fastForward("01:00");
+  await expect(viewer.getByText("接続が60秒以上切れたため、終了しました。")).toBeVisible();
+  expect(await microphone()).toBe("ended");
+
+  // サーバー側の古い接続が切断されると、待機した子と自動で接続する。
+  signaling.blocked = false;
+  await viewer.getByRole("button", { name: "待機する" }).click();
+  await signaling.staleServer!.close({ code: 1000 });
+  await expectInCall(viewer, parent);
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});

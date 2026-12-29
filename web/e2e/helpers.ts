@@ -138,8 +138,11 @@ export async function interceptSignaling(viewer: Page) {
       control.route!.onClose(() => {});
       await control.route!.close({ code: 1011 });
       if (serverNotices) await control.server!.close({ code: 1000 });
+      else control.staleServer = control.server;
     },
     server: null as WebSocketRoute | null,
+    /** disconnect で残した、サーバー側の古い接続 */
+    staleServer: null as WebSocketRoute | null,
   };
   await viewer.routeWebSocket("**/api/viewer/ws", (route) => {
     if (control.blocked) {

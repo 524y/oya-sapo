@@ -42,6 +42,10 @@ interface Handlers {
 
 const INITIAL: SessionState = { phase: "idle", online: false, notice: null, muted: false, call: null };
 const END_TIMEOUT = 10_000;
+/** 通話の開始から最初の接続までの制限時間。サーバーと親アプリと同じ値とする。 */
+const CONNECT_TIMEOUT = 30_000;
+/** ICE の切断から復帰までの制限時間。サーバーと親アプリと同じ値とする。 */
+const RECONNECT_TIMEOUT = 60_000;
 
 /** 待機から通話の終了までの状態を管理する。画面の要素は扱わない。 */
 export class Session {
@@ -52,6 +56,11 @@ export class Session {
   private callId: string | null = null;
   private displayName = "";
   private endTimer = 0;
+  /**
+   * サーバーも同じ時間制限で通話を終了するが、回線が切断されている間は、終了の通知を受信できない。
+   * マイクを使用し続けないように、ページでも時間を計測する。
+   */
+  private connectionTimer = 0;
   /** WebSocket の切断中に作成したメッセージ。通話への復帰後に送信する。 */
   private queue: Message[] = [];
 
@@ -167,10 +176,16 @@ export class Session {
   private startCall({ callId, iceServers, peerName }: MessageOf<"call.started">): void {
     if (this.state.phase !== "standby" || !this.microphone) return;
     this.callId = callId;
+    this.startConnectionTimer(CONNECT_TIMEOUT, "connect_timeout");
+    let wasConnected = false;
     this.rtc = new RtcCall(iceServers, this.microphone, {
       onAnswer: (sdp) => this.sendInCall({ type: "rtc.answer", callId, sdp }),
       onCandidate: (candidate) => this.sendInCall({ type: "rtc.ice", callId, candidate }),
       onIceState: (connected) => {
+        if (connected) clearTimeout(this.connectionTimer);
+        // 最初の接続が完了するまでは、途中で失敗しても、通話の開始からの制限時間を適用し続ける。
+        else if (wasConnected) this.startConnectionTimer(RECONNECT_TIMEOUT, "connection_lost");
+        wasConnected ||= connected;
         this.updateCall({ connected });
         // 切断中は送信を保留せず、復帰時に最新の状態だけを送信する。
         this.signaling?.send({ type: "call.state", callId, state: connected ? "connected" : "disconnected" });
@@ -199,8 +214,7 @@ export class Session {
   private handleEnded(reason: EndReason): void {
     if (this.state.phase === "call" && keepsStandby(reason)) {
       // 親がアプリを開き直した。マイクを維持したまま、次の通話の開始を待つ。
-      this.rtc?.close();
-      this.rtc = null;
+      this.closeRtc();
       this.callId = null;
       this.queue = [];
       this.update({ phase: "standby", call: null });
@@ -231,9 +245,19 @@ export class Session {
     if (!this.signaling?.send(message)) this.queue.push(message);
   }
 
-  private closeMedia(): void {
+  private startConnectionTimer(timeout: number, reason: EndReason): void {
+    clearTimeout(this.connectionTimer);
+    this.connectionTimer = window.setTimeout(() => this.reset({ type: "ended", reason }), timeout);
+  }
+
+  private closeRtc(): void {
+    clearTimeout(this.connectionTimer);
     this.rtc?.close();
     this.rtc = null;
+  }
+
+  private closeMedia(): void {
+    this.closeRtc();
     this.microphone?.stop();
     this.microphone = null;
   }
