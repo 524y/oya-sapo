@@ -3,6 +3,7 @@
 離れて暮らす親の Android 端末を、子がブラウザから音声で案内しながらサポートするためのアプリです。
 
 - 設計: [docs/design.md](docs/design.md)
+- 作業の再開: [docs/handoff.md](docs/handoff.md)
 - Cloudflare の設定手順: [docs/setup.md](docs/setup.md)
 - プロトコル: [protocol/README.md](protocol/README.md)
 
