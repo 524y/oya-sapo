@@ -1,7 +1,7 @@
 import { listDevices, LoginRequiredError } from "./api.ts";
 import { initDevices, refreshDevices } from "./devices.ts";
 import { byId, setText } from "./dom.ts";
-import { callWarnings, formatDuration, noticeLabel, screenLabel } from "./labels.ts";
+import { callWarnings, formatDuration, MIC_LOST_WARNING, noticeLabel, screenLabel } from "./labels.ts";
 import { Session, type SessionState } from "./session.ts";
 
 const NAME_KEY = "oya-sapo.displayName";
@@ -50,6 +50,7 @@ function render(state: SessionState): void {
   startButton.disabled = phase !== "idle";
   setText(startButton, phase === "starting" ? "マイクを準備しています" : "待機する");
   setText(byId("standby-status"), state.online ? "待機中" : "サーバーに接続しています");
+  byId("standby-warning").hidden = !state.micLost;
   // サーバーに再接続できた場合は、別のページなどでログインが完了している。
   if (state.online && !previousOnline) loginRequired.hidden = true;
   previousOnline = state.online;
@@ -133,4 +134,5 @@ window.addEventListener("beforeunload", (event) => {
   if (session.current.phase === "call") event.preventDefault();
 });
 
+setText(byId("standby-warning"), MIC_LOST_WARNING);
 initDevices({ onLoginRequired: showLoginRequired });

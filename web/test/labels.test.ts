@@ -9,7 +9,7 @@ const call: CallView = {
   missing: [],
 };
 const state = (patch: Partial<CallView> = {}, online = true): SessionState => ({
-  phase: "call", online, notice: null, muted: false, call: { ...call, ...patch },
+  phase: "call", online, notice: null, muted: false, micLost: false, call: { ...call, ...patch },
 });
 
 it("通話時間を表示する", () => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { callWarnings } from "../src/labels.ts";
 import { Session } from "../src/session.ts";
 
 /** WebRTC の接続の代わり。ICE の状態は setConnected で変更する。 */
@@ -207,5 +208,51 @@ describe("継続の確認", () => {
     vi.advanceTimersByTime(60 * 60_000);
     confirm(60);
     expect(session.current.call!.confirmUntil).not.toBeNull();
+  });
+});
+
+describe("マイクの取り外し", () => {
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+  const micWarning = expect.stringContaining("相手に声が届きません");
+
+  it("別のマイクを取得できた場合は、ミュートの状態を維持して切り替える", async () => {
+    await startCall();
+    session.setMuted(true);
+    tracks[0]!.unplug();
+    await settle();
+    expect(tracks).toHaveLength(2);
+    expect(currentRtc().microphone).toBe(tracks[1]);
+    expect(tracks[1]!.enabled).toBe(false);
+    expect(callWarnings(session.current)).toEqual([]);
+  });
+
+  it("マイクを取得できない場合は警告し、接続された時点で再開する", async () => {
+    await startCall();
+    microphoneAvailable = false;
+    tracks[0]!.unplug();
+    await settle();
+    expect(session.current.phase).toBe("call");
+    expect(callWarnings(session.current)).toEqual([micWarning]);
+    microphoneAvailable = true;
+    mediaDevices.dispatchEvent(new Event("devicechange"));
+    await settle();
+    expect(currentRtc().microphone).toBe(tracks[1]);
+    expect(callWarnings(session.current)).toEqual([]);
+  });
+
+  it("使用中のマイクが動作している場合は、機器の変更があってもマイクを取得し直さない", async () => {
+    await startCall();
+    mediaDevices.dispatchEvent(new Event("devicechange"));
+    await settle();
+    expect(tracks).toHaveLength(1);
+  });
+
+  it("取得中に通話が終了した場合は、取得したマイクを停止する", async () => {
+    await startCall();
+    tracks[0]!.unplug();
+    socket().receive({ type: "call.ended", callId: "c-1", reason: "ended_by_device" });
+    await settle();
+    expect(tracks[1]!.readyState).toBe("ended");
+    expect(session.current).toMatchObject({ phase: "idle", micLost: false });
   });
 });

@@ -390,6 +390,56 @@ test("子の回線が60秒間切断されると、マイクを停止して終了
   await close();
 });
 
+test("マイクが取り外されると警告し、別のマイクが接続されると再開する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await viewer.addInitScript(() => {
+    const { mediaDevices } = navigator;
+    const getUserMedia = mediaDevices.getUserMedia.bind(mediaDevices);
+    let microphone: MediaStreamTrack;
+    let available = true;
+    mediaDevices.getUserMedia = async (constraints) => {
+      if (!available) throw new DOMException("", "NotFoundError");
+      const stream = await getUserMedia(constraints);
+      microphone = stream.getAudioTracks()[0]!;
+      return stream;
+    };
+    Object.assign(window, {
+      unplug: () => {
+        available = false;
+        microphone.stop();
+        microphone.dispatchEvent(new Event("ended"));
+      },
+      plug: () => {
+        available = true;
+        mediaDevices.dispatchEvent(new Event("devicechange"));
+      },
+    });
+  });
+  const change = (action: "plug" | "unplug") =>
+    viewer.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), action);
+  const warning = viewer.getByText("マイクを使用できないため、相手に声が届きません。").filter({ visible: true });
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await change("unplug");
+  await expect(warning).toBeVisible();
+  await change("plug");
+  await expect(warning).toBeHidden();
+
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await expectAudio(parent);
+  await change("unplug");
+  await expect(warning).toBeVisible();
+  await expectSilence(parent);
+  await expectAudio(viewer);
+  await change("plug");
+  await expect(warning).toBeHidden();
+  await expectAudio(parent);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});
+
 test("通話中にログインの有効期限が切れた場合も案内を表示し、再接続できると消す", async ({ browser }) => {
   const { viewer, parent, close } = await openPages(browser);
   const signaling = await interceptSignaling(viewer);

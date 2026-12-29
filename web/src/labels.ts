@@ -52,6 +52,9 @@ export function noticeLabel(notice: Notice): string {
   return "マイクを使用できません。ほかのアプリがマイクを使用していないか確認してください。";
 }
 
+export const MIC_LOST_WARNING =
+  "マイクを使用できないため、相手に声が届きません。マイクを接続すると、自動で再開します。";
+
 export function screenLabel({ screen }: CallView): string {
   return screen.state === "sharing" ? "画面を受信しています。" : SCREEN_LABELS[screen.reason ?? "not_started"];
 }
@@ -63,6 +66,7 @@ export function callWarnings(state: SessionState): string[] {
   const warnings: string[] = [];
   if (call.connected === false) warnings.push("接続が切れました。自動で再接続しています。60秒以内に復帰しない場合は終了します。");
   else if (!online && call.connected) warnings.push("サーバーとの接続が切れました。通話を続けたまま、自動で再接続しています。");
+  if (state.micLost) warnings.push(MIC_LOST_WARNING);
   if (call.peerAudio.inPhoneCall) warnings.push("相手は電話の通話中です。画面を確認できたら電話を切ってください。アプリの音声通話に切り替わります。");
   else if (call.peerAudio.micSilenced && !call.missing.includes("microphone")) warnings.push("相手の端末がマイクを無音にしています。電話の着信などが考えられます。");
   else if (call.peerAudio.muted) warnings.push("相手のマイクがミュートされています。");

@@ -16,6 +16,8 @@ export interface SessionState {
   online: boolean;
   notice: Notice | null;
   muted: boolean;
+  /** マイクが取り外され、別のマイクも取得できない。 */
+  micLost: boolean;
   call: CallView | null;
 }
 export interface CallView {
@@ -40,7 +42,9 @@ interface Handlers {
   onConnectFailed(): void;
 }
 
-const INITIAL: SessionState = { phase: "idle", online: false, notice: null, muted: false, call: null };
+const INITIAL: SessionState = {
+  phase: "idle", online: false, notice: null, muted: false, micLost: false, call: null,
+};
 const END_TIMEOUT = 10_000;
 /** 通話の開始から最初の接続までの制限時間。サーバーと親アプリと同じ値とする。 */
 const CONNECT_TIMEOUT = 30_000;
@@ -77,10 +81,8 @@ export class Session {
     this.displayName = displayName;
     this.update({ phase: "starting", notice: null, muted: false });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      this.microphone = stream.getAudioTracks()[0]!;
+      this.microphone = await this.openMicrophone();
+      navigator.mediaDevices.addEventListener("devicechange", this.recoverMicrophone);
     } catch (error) {
       this.update({ phase: "idle", notice: { type: "mic_error", name: error instanceof Error ? error.name : "" } });
       return;
@@ -258,6 +260,30 @@ export class Session {
     this.connectionTimer = window.setTimeout(() => this.reset({ type: "ended", reason }), timeout);
   }
 
+  private async openMicrophone(): Promise<MediaStreamTrack> {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const track = stream.getAudioTracks()[0]!;
+    track.addEventListener("ended", this.recoverMicrophone);
+    return track;
+  }
+
+  /** 使用中のマイクが取り外された場合に、別のマイクに切り替える。ない場合は、機器が接続されるまで待つ。 */
+  private readonly recoverMicrophone = async (): Promise<void> => {
+    const lost = this.microphone;
+    if (lost?.readyState !== "ended") return;
+    const track = await this.openMicrophone().catch(() => null);
+    // 取得中に、通話が終了したか、別のイベントで取得が完了した。
+    if (this.microphone !== lost) return track?.stop();
+    if (track) {
+      track.enabled = !this.state.muted;
+      this.microphone = track;
+      this.rtc?.setMicrophone(track);
+    }
+    this.update({ micLost: !track });
+  };
+
   private closeRtc(): void {
     clearTimeout(this.connectionTimer);
     this.rtc?.close();
@@ -266,6 +292,7 @@ export class Session {
 
   private closeMedia(): void {
     this.closeRtc();
+    navigator.mediaDevices.removeEventListener("devicechange", this.recoverMicrophone);
     this.microphone?.stop();
     this.microphone = null;
   }
