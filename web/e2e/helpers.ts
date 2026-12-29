@@ -117,7 +117,17 @@ export async function expectVideo(viewer: Page): Promise<void> {
 /** 閲覧ページの WebSocket を中継し、切断とメッセージの挿入を可能にする。 */
 export async function interceptSignaling(viewer: Page) {
   const sent: { type: string; callId?: string }[] = [];
-  const control = { route: null as WebSocketRoute | null, blocked: false, sent, connections: 0 };
+  const control = {
+    route: null as WebSocketRoute | null, blocked: false, sent, connections: 0,
+    /** 閲覧ページの接続を切断する。serverNotices が false の場合は、サーバー側の接続を残す。 */
+    async disconnect({ serverNotices = true } = {}) {
+      control.blocked = true;
+      control.route!.onClose(() => {});
+      await control.route!.close({ code: 1011 });
+      if (serverNotices) await control.server!.close({ code: 1000 });
+    },
+    server: null as WebSocketRoute | null,
+  };
   await viewer.routeWebSocket("**/api/viewer/ws", (route) => {
     if (control.blocked) {
       void route.close({ code: 1011 });
@@ -126,6 +136,7 @@ export async function interceptSignaling(viewer: Page) {
     control.connections++;
     control.route = route;
     const server = route.connectToServer();
+    control.server = server;
     route.onMessage((message) => {
       if (message !== "ping") sent.push(JSON.parse(String(message)));
       server.send(message);

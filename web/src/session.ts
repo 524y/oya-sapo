@@ -199,6 +199,8 @@ export class Session {
       this.callId = null;
       this.queue = [];
       this.update({ phase: "standby", call: null });
+      // WebSocket の切断中に通話が終了した場合は、サーバーに待機の状態が残っていない。
+      this.signaling!.send({ type: "viewer.standby", active: true, displayName: this.displayName });
       return;
     }
     this.reset({ type: "ended", reason });

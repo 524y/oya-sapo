@@ -397,6 +397,62 @@ describe("WebSocket の再接続", () => {
     expect(newId).not.toBe(callId);
   });
 
+  it("子が復帰した後に親がアプリを開き直しても、新しい通話を開始する", async () => {
+    const { viewer, callId, token } = await startCall();
+    viewer.close();
+    await settle();
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    await settle();
+    const reopened = await connectDevice(token);
+    expect(await reopened.next("viewer.presence")).toMatchObject({ standby: true });
+    reopened.send({ type: "call.start" });
+    expect(await resumed.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    expect((await resumed.next("call.started")).callId).toBe((await reopened.next("call.started")).callId);
+  });
+
+  it("子の切断中に親がアプリを開き直した場合は、子の復帰を通知する", async () => {
+    const { viewer, callId, token } = await startCall();
+    viewer.close();
+    await settle();
+    const reopened = await connectDevice(token);
+    expect(await reopened.next("viewer.presence")).toMatchObject({ standby: false });
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect(await reopened.next("viewer.presence")).toMatchObject({ standby: true });
+    reopened.send({ type: "call.start" });
+    expect(await resumed.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    await resumed.next("call.started");
+  });
+
+  it("終了した通話への復帰を親が要求しても、子の接続を維持する", async () => {
+    const { viewer, callId, token } = await startCall();
+    const reopened = await connectDevice(token);
+    reopened.send({ type: "call.start" });
+    await reopened.next("call.started");
+    reopened.send({ type: "call.resume", callId });
+    expect(await reopened.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    await settle();
+    expect(viewer.closeCode).toBeNull();
+  });
+
+  it("子の切断を検知する前に親がアプリを開き直した場合は、復帰した子との通話に置き換える", async () => {
+    const { viewer: stale, callId, token } = await startCall();
+    const reopened = await connectDevice(token);
+    reopened.send({ type: "call.start" });
+    const { callId: lostId } = await reopened.next("call.started");
+    // 子は call.ended と call.started を受信していないため、前の通話への復帰を要求する。
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect(await resumed.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    await vi.waitFor(() => expect(stale.closeCode).toBe(4001));
+    resumed.send(standby());
+    expect(await reopened.next("call.ended")).toMatchObject({ callId: lostId, reason: "viewer_restarted" });
+    expect(await reopened.next("viewer.presence")).toMatchObject({ standby: true, busy: false });
+    reopened.send({ type: "call.start" });
+    expect((await resumed.next("call.started")).callId).toBe((await reopened.next("call.started")).callId);
+  });
+
   it("子が閲覧ページを再読み込みして待機すると、親の操作なしで新しい通話を開始できる", async () => {
     const { device, viewer, callId } = await startCall();
     viewer.close();

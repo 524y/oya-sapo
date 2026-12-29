@@ -50,6 +50,8 @@ interface ViewerSocket {
   email: string;
   standbySince: number | null;
   callId: string | null;
+  /** 待機を維持したまま終了した、直前の通話。復帰を要求したページの古い接続を特定するために使用する。 */
+  previousCallId?: string;
   connectedAt: number;
 }
 type SocketInfo = DeviceSocket | ViewerSocket;
@@ -460,6 +462,13 @@ export class FamilyHub extends DurableObject<Env> {
   private async resume(ws: WebSocket, info: SocketInfo, callId: string): Promise<void> {
     const call = this.findCall(callId, info);
     if (!call || call.state === "ended") {
+      // 子の切断を検知する前に親がアプリを開き直すと、新しい通話が子の古い接続に割り当てられる。
+      // 古い接続を閉じ、続けて届く viewer.standby で、復帰したページとの通話に置き換える。
+      if (call && info.role === "viewer") {
+        for (const [old, oldInfo] of this.sockets("viewer")) {
+          if (old !== ws && oldInfo.previousCallId === call.id) this.close(old, CLOSE_REPLACED, "replaced");
+        }
+      }
       this.send(ws, { type: "call.ended", callId, reason: call?.endReason ?? "not_found" });
       return;
     }
@@ -467,7 +476,12 @@ export class FamilyHub extends DurableObject<Env> {
     for (const [old, oldInfo] of this.sockets(info.role)) {
       if (old !== ws && oldInfo.callId === call.id) this.close(old, CLOSE_REPLACED, "replaced");
     }
-    ws.serializeAttachment({ ...info, callId: call.id });
+    // 待機は通話中も維持する。親がアプリを開き直した場合に、子の操作なしで再び接続するためである。
+    ws.serializeAttachment(
+      info.role === "viewer"
+        ? { ...info, callId: call.id, standbySince: info.standbySince ?? call.startedAt }
+        : { ...info, callId: call.id },
+    );
     await this.updateSockets();
 
     // 切断中に届かなかった状態を再送する。
@@ -478,7 +492,11 @@ export class FamilyHub extends DurableObject<Env> {
       const snapshot = row[column];
       if (snapshot) ws.send(snapshot);
     }
-    if (info.role === "viewer" && call.confirmDeadline !== null) this.sendConfirm(call);
+    if (info.role === "viewer") {
+      if (call.confirmDeadline !== null) this.sendConfirm(call);
+      // 切断中に親がアプリを開き直した場合は、子の復帰を待っている。
+      this.notifyPresence();
+    }
   }
 
   private async finish(call: Call, reason: EndReason): Promise<void> {
@@ -489,9 +507,11 @@ export class FamilyHub extends DurableObject<Env> {
       if (info.callId !== call.id) continue;
       this.send(ws, { type: "call.ended", callId: call.id, reason });
       ws.serializeAttachment(
-        info.role === "viewer" && !keepsStandby(reason)
-          ? { ...info, callId: null, standbySince: null }
-          : { ...info, callId: null },
+        info.role === "device"
+          ? { ...info, callId: null }
+          : keepsStandby(reason)
+            ? { ...info, callId: null, previousCallId: call.id }
+            : { ...info, callId: null, standbySince: null },
       );
     }
     // viewer_restarted では、新しいページの待機を維持する。
