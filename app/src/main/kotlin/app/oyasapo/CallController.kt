@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import app.oyasapo.call.CallSession
 import app.oyasapo.call.EventLoop
@@ -35,6 +36,18 @@ class CallController(private val context: Context) {
     val screenCapture = AndroidScreenCapture(
         context, appVisible = { visible.value }, startCapturer = { rtcFactory.captureScreen(it) },
     )
+
+    /**
+     * 通話中に、画面が自動で消えてロックされることを防ぐ。
+     *
+     * 非推奨の API だが、代わりに推奨されている FLAG_KEEP_SCREEN_ON は、アプリのウィンドウが見えている間だけ機能する。
+     * 設定アプリの表示中は、OS が「終了」ボタンのウィンドウを非表示にするため、使用できない。
+     */
+    @Suppress("DEPRECATION")
+    private val screenLock = context.getSystemService(PowerManager::class.java).newWakeLock(
+        // 通話が終了した時点から、端末の設定の時間が経過するまでは、画面を消さない。
+        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE, "oya-sapo:call",
+    ).apply { setReferenceCounted(false) }
 
     private var session: CallSession? = null
 
@@ -130,6 +143,7 @@ class CallController(private val context: Context) {
     private fun handleState(state: SessionState) {
         val previous = mutableState.value
         mutableState.value = state
+        if (state.isCallActive) screenLock.acquire(SCREEN_LOCK_TIMEOUT) else if (screenLock.isHeld) screenLock.release()
         if (state.isCallActive && !previous.isCallActive) CallService.start(context)
         if (state.sharesScreen && !previous.sharesScreen) mutableScreenShared.tryEmit(Unit)
     }
@@ -155,6 +169,11 @@ class CallController(private val context: Context) {
             handler.postDelayed(runnable, delayMillis)
             return Timer { handler.removeCallbacks(runnable) }
         }
+    }
+
+    private companion object {
+        /** 解除できなかった場合に備えた上限。通話の上限の3時間より長くする。 */
+        const val SCREEN_LOCK_TIMEOUT = 4 * 60 * 60_000L
     }
 }
 
