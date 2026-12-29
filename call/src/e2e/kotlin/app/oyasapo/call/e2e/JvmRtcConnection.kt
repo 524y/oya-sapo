@@ -71,6 +71,7 @@ class JvmAudioDevice {
 class JvmRtcConnection(
     device: JvmAudioDevice,
     screen: JvmScreen,
+    private val network: UdpNetwork,
     iceServers: List<IceServer>,
     private val listener: RtcConnection.Listener,
 ) : RtcConnection {
@@ -85,8 +86,8 @@ class JvmRtcConnection(
             }
         },
         object : PeerConnectionObserver {
-            override fun onIceCandidate(candidate: RTCIceCandidate) =
-                listener.onCandidate(IceCandidate(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex))
+            // 中継を経由するため、端末の candidate は子に通知しない。
+            override fun onIceCandidate(candidate: RTCIceCandidate) = Unit
 
             override fun onIceGatheringChange(state: RTCIceGatheringState) {
                 if (state == RTCIceGatheringState.COMPLETE) listener.onCandidate(null)
@@ -117,7 +118,7 @@ class JvmRtcConnection(
     private val screenSender =
         connection.addTransceiver(MediaType.VIDEO, direction(RTCRtpTransceiverDirection.SEND_ONLY)).sender
 
-    override val localSdp: String? get() = connection.localDescription?.sdp
+    override val localSdp: String? get() = connection.localDescription?.sdp?.let(::removeCandidates)
 
     override fun createOffer(iceRestart: Boolean) {
         val options = RTCOfferOptions().apply { this.iceRestart = iceRestart }
@@ -129,12 +130,16 @@ class JvmRtcConnection(
         })
     }
 
-    override fun setAnswer(sdp: String) =
-        connection.setRemoteDescription(RTCSessionDescription(RTCSdpType.ANSWER, sdp), onSet("setRemoteDescription") {})
-
-    override fun addCandidate(candidate: IceCandidate) = connection.addIceCandidate(
-        RTCIceCandidate(candidate.sdpMid.orEmpty(), candidate.sdpMLineIndex ?: -1, candidate.candidate),
+    override fun setAnswer(sdp: String) = connection.setRemoteDescription(
+        RTCSessionDescription(RTCSdpType.ANSWER, network.routeSdp(sdp)), onSet("setRemoteDescription") {},
     )
+
+    override fun addCandidate(candidate: IceCandidate) {
+        val routed = network.route(candidate) ?: return
+        connection.addIceCandidate(
+            RTCIceCandidate(routed.sdpMid.orEmpty(), routed.sdpMLineIndex ?: -1, routed.candidate),
+        )
+    }
 
     override fun setScreenEnabled(enabled: Boolean) = screenSender.replaceTrack(if (enabled) screenTrack else null)
 

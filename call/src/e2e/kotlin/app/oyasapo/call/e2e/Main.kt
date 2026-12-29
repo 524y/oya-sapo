@@ -96,6 +96,7 @@ fun main(args: Array<String>) {
     val audio = MemoryAudio()
     val device by lazy { JvmAudioDevice() }
     val screen by lazy { JvmScreen { output("consent") } }
+    val network = UdpNetwork()
     var session: CallSession? = null
     var missing = emptySet<MissingItem>()
 
@@ -104,7 +105,7 @@ fun main(args: Array<String>) {
         session = session ?: CallSession(
             loop = loop,
             openWebSocket = { server.openWebSocket(token, it) },
-            rtcFactory = { servers, listener -> JvmRtcConnection(device, screen, servers, listener) },
+            rtcFactory = { servers, listener -> JvmRtcConnection(device, screen, network, servers, listener) },
             audio = audio,
             screenCapture = screen,
             log = { System.err.println(it) },
@@ -135,6 +136,12 @@ fun main(args: Array<String>) {
                 "lock" -> screen.lock()
                 "unlock" -> screen.unlock()
                 "phone_call" -> audio.setPhoneCall(command[1] == "start")
+                "udp" -> network.online = command[1] == "on"
+                "network_available" -> session!!.onNetworkAvailable()
+                "network_change" -> {
+                    network.change()
+                    session!!.onNetworkChange()
+                }
                 "missing" -> {
                     missing = command.drop(1).map { MissingItem.valueOf(it.uppercase()) }.toSet()
                     session?.setMissing(missing)

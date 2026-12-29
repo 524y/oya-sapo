@@ -226,6 +226,73 @@ test("切断中に親が終了すると、復帰後に終了を伝え、接続�
   expect(phone.state).toMatchObject({ name: "Waiting" });
 });
 
+test("端末が60秒間圏外になると、背面での画面共有と通話を親側だけで終了し、復帰後は子の待機で接続する", async ({ page, phone }) => {
+  test.setTimeout(150_000);
+  await startCall(page, phone);
+  await shareScreen(page, phone);
+  phone.hide();
+  phone.clearHistory();
+  phone.goOffline();
+  await expect(page.locator("#warnings")).toContainText("接続が切れました。");
+  await page.waitForTimeout(45_000);
+  expect((await phone.stats()).capturing).toBe(true);
+  await expect.poll(() => phone.history, { timeout: 30_000 }).toEqual(["InCall", "Closed"]);
+  expect((await phone.stats()).capturing).toBe(false);
+  await expect(page.locator("#notice")).toContainText("接続が60秒以上切れたため、終了しました。");
+
+  phone.goOnline();
+  phone.open();
+  await phone.expectState({ name: "Waiting" });
+  await startStandbyWhilePhoneWaits(page);
+  await phone.expectInCall();
+  await expectTwoWayAudio(page, phone);
+});
+
+test("短時間の圏外の場合は、復帰すると同じ通話と画面共有を続ける", async ({ page, phone }) => {
+  await startCall(page, phone);
+  await shareScreen(page, phone);
+  phone.clearHistory();
+  phone.goOffline();
+  await phone.expectState({ name: "InCall", connected: false });
+  phone.goOnline();
+  await phone.expectInCall();
+  await expect(page.locator("#call-status")).toHaveText("通話中");
+  await expectTwoWayAudio(page, phone);
+  await expectVideo(page);
+  expect(phone.history).toEqual(["InCall"]);
+  expect(phone.consentCount).toBe(0);
+});
+
+test("回線が切り替わると、切断の検知を待たずに、同じ通話と画面共有に復帰する", async ({ page, phone }) => {
+  await startCall(page, phone);
+  await shareScreen(page, phone);
+  phone.clearHistory();
+  // 短時間に連続して切り替わる場合を含む。
+  phone.changeNetwork();
+  phone.changeNetwork();
+  const changedAt = Date.now();
+  // 切り替え前に受信した音声の再生が終わるまで待つ。
+  await page.waitForTimeout(500);
+  await expectTwoWayAudio(page, phone);
+  // ICE の失敗の検知を待つ場合は、15秒以上かかる。
+  expect(Date.now() - changedAt).toBeLessThan(10_000);
+  await expectVideo(page);
+  await expect(page.locator("#call-status")).toHaveText("通話中");
+  // 復帰後は、子からの操作が届く。
+  await setVolume(page, 35);
+  await expect.poll(async () => (await phone.stats()).volume).toBe(35);
+  expect(phone.history.filter((name) => name !== "InCall")).toEqual([]);
+  expect(phone.consentCount).toBe(0);
+});
+
+test("電話の通話中であることを子に表示し、電話が終了すると表示を消す", async ({ page, phone }) => {
+  await startCall(page, phone);
+  phone.startPhoneCall();
+  await expect(page.locator("#warnings")).toContainText("相手は電話の通話中です。");
+  phone.endPhoneCall();
+  await expect(page.locator("#warnings")).not.toContainText("電話");
+});
+
 test("登録を解除すると停止し、開き直しても接続しない", async ({ page, phone, request, baseURL }) => {
   await startCall(page, phone);
   const { devices } = (await (await request.get("/api/viewer/devices")).json()) as { devices: { id: string }[] };

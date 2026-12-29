@@ -14,7 +14,7 @@ interface Output {
   [key: string]: unknown;
 }
 
-/** 親の端末の回線。端末とサーバーの間の TCP 接続を中継し、切断を再現する。 */
+/** 親の端末の回線。端末とサーバーの間の TCP 接続を中継し、切断を再現する。子との間の UDP は、端末のプロセスで中継する。 */
 class Network {
   private server: Server | null = null;
   private online = true;
@@ -49,6 +49,15 @@ class Network {
 
   reconnect(): void {
     this.online = true;
+  }
+
+  /** 別の回線に切り替える。これまでの接続は、端末とサーバーのどちらにも通知せずに、通信できない状態にする。 */
+  change(): void {
+    for (const pair of this.pairs) {
+      for (const socket of [pair.phone, pair.server]) {
+        socket.removeAllListeners("data").removeAllListeners("end").resume();
+      }
+    }
   }
 
   stop(): void {
@@ -131,6 +140,33 @@ export class Phone {
   /** 画面共有の確認画面を表示した回数 */
   get consentCount(): number {
     return this.outputs.filter(({ type }) => type === "consent").length;
+  }
+
+  /** 端末を圏外にする。サーバーは切断を検知できず、端末はサーバーからの通知を受信できない。 */
+  goOffline(): void {
+    this.network.disconnect({ serverNotices: false });
+    this.send("udp off");
+  }
+
+  goOnline(): void {
+    this.network.reconnect();
+    this.send("udp on");
+    this.send("network_available");
+  }
+
+  /** Wi-Fi とモバイル回線などを切り替える。 */
+  changeNetwork(): void {
+    this.network.change();
+    this.send("network_change");
+  }
+
+  /** 通常の電話の通話を開始する。OS は、アプリのマイク入力を無音にする。 */
+  startPhoneCall(): void {
+    this.send("phone_call start");
+  }
+
+  endPhoneCall(): void {
+    this.send("phone_call end");
   }
 
   setMissing(...items: string[]): void {
