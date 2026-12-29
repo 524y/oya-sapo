@@ -224,6 +224,7 @@ private val PairingResult.Failure.text: Int
         PairingResult.Failure.INVALID_NAME -> R.string.pairing_invalid_name
         PairingResult.Failure.RATE_LIMITED -> R.string.pairing_rate_limited
         PairingResult.Failure.UNAVAILABLE -> R.string.pairing_unavailable
+        PairingResult.Failure.NOT_SAVED -> R.string.pairing_not_saved
     }
 
 @Composable

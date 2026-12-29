@@ -27,6 +27,9 @@ sealed interface PairingResult {
 
         /** サーバーに接続できない、または応答を解釈できない。 */
         UNAVAILABLE,
+
+        /** サーバーには登録されたが、端末トークンを端末に保存できない。コードは使用済みになる。 */
+        NOT_SAVED,
     }
 }
 

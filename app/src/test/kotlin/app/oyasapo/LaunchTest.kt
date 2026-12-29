@@ -19,8 +19,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import app.oyasapo.call.PairingResult
 import app.oyasapo.call.ScreenCapture
 import app.oyasapo.call.protocol.MissingItem
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -108,6 +114,18 @@ class LaunchTest {
         assertTrue(MissingItem.OVERLAY in controller.missing.value)
         assertTrue("新しいプロセスでも保持する", DeviceSetup(app).completed)
         assertNull(scenario.nextIntent())
+    }
+
+    /** Robolectric では Android Keystore を使用できないため、鍵の作成に失敗する。 */
+    @Test
+    fun reportsKeystoreFailure() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(201).message("")
+                .body("""{"token":"token"}""".toResponseBody()).build()
+        }.build()
+        val controller = CallController(app, client)
+        assertEquals(PairingResult.Failure.NOT_SAVED, runBlocking { controller.pair("12345678", "母のスマホ") })
+        assertNull("登録済みとして扱わない", controller.deviceName.value)
     }
 
     /** 画面共有中は、OS が「他のアプリの上に重ねて表示」を一時的に許可するため、不足の判定を更新しない。 */

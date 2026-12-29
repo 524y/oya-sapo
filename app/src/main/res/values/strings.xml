@@ -54,6 +54,7 @@
     <string name="pairing_invalid_name">端末名を40文字以内で入力してください。</string>
     <string name="pairing_rate_limited">試した回数が多すぎます。1分ほど待ってから、もう一度押してください。</string>
     <string name="pairing_unavailable">サーバーに接続できませんでした。インターネットの接続を確認して、もう一度押してください。</string>
+    <string name="pairing_not_saved">登録の情報を、この端末に保存できませんでした。閲覧ページで新しいコードを発行して、もう一度登録してください。</string>
 
     <!-- 設定 -->
     <string name="settings_title">設定</string>

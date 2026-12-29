@@ -289,6 +289,11 @@ class OyaSapoAppTest {
         compose.onNodeWithText("登録する").performClick()
         compose.onNodeWithText("コードが正しくないか、期限が切れています。閲覧ページで新しいコードを発行して、入力し直してください。").assertIsDisplayed()
         compose.onNodeWithText("登録する").assertIsEnabled()
+
+        pairingResult = PairingResult.Failure.NOT_SAVED
+        compose.onNodeWithText("登録する").performClick()
+        compose.onNodeWithText("登録の情報を、この端末に保存できませんでした。閲覧ページで新しいコードを発行して、もう一度登録してください。").assertIsDisplayed()
+        compose.onNodeWithText("登録する").assertIsEnabled()
     }
 
     @Test

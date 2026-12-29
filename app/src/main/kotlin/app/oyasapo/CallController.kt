@@ -118,9 +118,12 @@ class CallController(
                 is PairingResult.Failure -> result
                 is PairingResult.Success -> {
                     val registration = Registration(name.trim(), result.token)
-                    withContext(Dispatchers.IO) { store.save(registration) }
-                    startSession(registration)
-                    null
+                    if (withContext(Dispatchers.IO) { store.save(registration) }) {
+                        startSession(registration)
+                        null
+                    } else {
+                        PairingResult.Failure.NOT_SAVED
+                    }
                 }
             }
         }

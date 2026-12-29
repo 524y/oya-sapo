@@ -31,26 +31,39 @@ class RegistrationStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, Base64.decode(iv, Base64.NO_WRAP)))
             Registration(name, cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).decodeToString())
         } catch (error: GeneralSecurityException) {
-            failed(error)
+            loadFailed(error)
         } catch (error: ProviderException) {
-            failed(error)
+            loadFailed(error)
         }
     }
 
-    fun save(registration: Registration) {
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, createKey()) }
-        val encrypted = cipher.doFinal(registration.token.encodeToByteArray())
-        preferences.edit(commit = true) {
-            putString(DEVICE_NAME, registration.deviceName)
-            putString(TOKEN_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            putString(TOKEN, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+    /** 鍵を使用できないため保存できなかった場合は、false を返す。 */
+    fun save(registration: Registration): Boolean {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, createKey()) }
+            val encrypted = cipher.doFinal(registration.token.encodeToByteArray())
+            preferences.edit(commit = true) {
+                putString(DEVICE_NAME, registration.deviceName)
+                putString(TOKEN_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                putString(TOKEN, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            }
+            true
+        } catch (error: GeneralSecurityException) {
+            saveFailed(error)
+        } catch (error: ProviderException) {
+            saveFailed(error)
         }
     }
 
     /** 鍵を使用できない場合は、未登録として扱う。 */
-    private fun failed(error: Exception): Registration? {
+    private fun loadFailed(error: Exception): Registration? {
         Log.w(TAG, "端末の登録情報を読み込めませんでした: ${error.javaClass.simpleName}")
         return null
+    }
+
+    private fun saveFailed(error: Exception): Boolean {
+        Log.w(TAG, "端末の登録情報を保存できませんでした: ${error.javaClass.simpleName}")
+        return false
     }
 
     private fun keyStore() = KeyStore.getInstance(PROVIDER).apply { load(null) }
