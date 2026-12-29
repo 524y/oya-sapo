@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import {
-  expectAudio, expectInCall, expectVideo, interceptSignaling, openPages, pair, pairByApi, startStandby, test,
+  expectAudio, expectInCall, expectSilence, expectVideo, interceptSignaling, openPages, pair, pairByApi, startStandby, test,
 } from "./helpers.ts";
 
 test("待機 → 自動接続 → 音声と映像の送受信 → 終了", async ({ browser }) => {
@@ -98,6 +98,48 @@ test("通話中の操作: ミュート、音量、画面共有の再開依頼、
   await parent.getByRole("button", { name: "電話を着信" }).click();
   await expect(viewer.getByText("相手は電話の通話中です")).toBeVisible();
   await viewer.getByRole("button", { name: "終了" }).click();
+  await close();
+});
+
+test("マイクをミュートすると相手に音が届かなくなり、解除すると再び届く", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+
+  await viewer.getByRole("button", { name: "マイクをミュート" }).click();
+  await expectSilence(parent);
+  await expect(expectAudio(parent, { timeout: 3_000 })).rejects.toThrow("周波数の差");
+  // 相手の音は、ミュート中も聞こえる。
+  await expectAudio(viewer);
+
+  await viewer.getByRole("button", { name: "ミュートを解除" }).click();
+  await expectAudio(parent);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await close();
+});
+
+test("音声の確認は、音量が0のマイクの音声を受信している場合に失敗する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await parent.addInitScript(() => {
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const context = new AudioContext();
+      const output = context.createMediaStreamDestination();
+      const microphone = context.createMediaStreamSource(await getUserMedia(constraints));
+      microphone.connect(new GainNode(context, { gain: 0 })).connect(output);
+      return output.stream;
+    };
+  });
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await expectAudio(parent);
+  await expectSilence(viewer);
+  await expect(expectAudio(viewer, { timeout: 3_000 })).rejects.toThrow("周波数の差");
   await close();
 });
 
