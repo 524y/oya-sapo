@@ -1,0 +1,370 @@
+package app.oyasapo.call
+
+import app.oyasapo.call.protocol.AudioState
+import app.oyasapo.call.protocol.AudioVolume
+import app.oyasapo.call.protocol.CallEnd
+import app.oyasapo.call.protocol.CallEnded
+import app.oyasapo.call.protocol.CallResume
+import app.oyasapo.call.protocol.CallStart
+import app.oyasapo.call.protocol.CallStarted
+import app.oyasapo.call.protocol.CallState
+import app.oyasapo.call.protocol.DeviceStatus
+import app.oyasapo.call.protocol.EndReason
+import app.oyasapo.call.protocol.ErrorCode
+import app.oyasapo.call.protocol.ErrorMessage
+import app.oyasapo.call.protocol.IceState
+import app.oyasapo.call.protocol.Message
+import app.oyasapo.call.protocol.MissingItem
+import app.oyasapo.call.protocol.RtcAnswer
+import app.oyasapo.call.protocol.RtcIce
+import app.oyasapo.call.protocol.ScreenReason
+import app.oyasapo.call.protocol.ScreenSharing
+import app.oyasapo.call.protocol.ScreenState
+import app.oyasapo.call.protocol.ViewerPresence
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+
+/** 自動で再接続しない理由 */
+enum class StopReason {
+    /** 同じ端末の新しい接続に置き換えられた。 */
+    REPLACED,
+
+    /** 端末の登録が解除された。 */
+    REVOKED,
+}
+
+/** 画面に表示する状態 */
+sealed interface SessionState {
+    /** アプリを開いていないため、接続していない。 */
+    data object Closed : SessionState
+
+    /** サーバーに接続している。 */
+    data object Connecting : SessionState
+
+    /** サーバーに接続できない。自動で再接続する。 */
+    data object Offline : SessionState
+
+    /**
+     * 子の待機を待っている。
+     *
+     * @property viewerName 最後に待機した子の表示名。一度も待機していない場合は null。
+     * @property busy 別の端末がサポート中の場合は true。
+     */
+    data class Waiting(val viewerName: String?, val busy: Boolean) : SessionState
+
+    /** 子が待機中のため、通話を開始している。 */
+    data class Starting(val viewerName: String?) : SessionState
+
+    /** @property connected 最初の接続の途中は null、再接続中は false。 */
+    data class InCall(val peerName: String, val connected: Boolean?) : SessionState
+
+    /** 親が通話を終了し、サーバーの応答を待っている。 */
+    data object Ending : SessionState
+
+    data class Stopped(val reason: StopReason) : SessionState
+
+    /** 通話の開始から終了までの間は true。フォアグラウンドサービスを実行する条件とする。 */
+    val isCallActive: Boolean get() = this is Starting || this is InCall
+}
+
+/**
+ * アプリを開いてから通話が終了するまでの状態を管理する。
+ *
+ * 親がアプリを開いている間だけサーバーに接続し、通話中はアプリが背面に移動しても接続を維持する。
+ * すべて EventLoop のスレッドで呼び出す。
+ *
+ * @param openWebSocket サーバーへの WebSocket の接続を開始する。[Server.openWebSocket] を参照。
+ */
+class CallSession(
+    private val loop: EventLoop,
+    private val openWebSocket: (WebSocketListener) -> WebSocket,
+    private val rtcFactory: RtcConnection.Factory,
+    private val audio: CallAudio,
+    private val log: (String) -> Unit,
+    private val onStateChange: (SessionState) -> Unit,
+) {
+    var state: SessionState = SessionState.Closed
+        private set
+
+    private var visible = false
+    private var missing: List<MissingItem> = emptyList()
+
+    private var signaling: Signaling? = null
+    private var online = false
+    private var connectFailed = false
+    private var stopped: StopReason? = null
+
+    /** 現在の接続で最後に受信した待機の状態 */
+    private var presence: ViewerPresence? = null
+    private var viewerName: String? = null
+
+    /** 通話を開始している間は true。call.start を送信する前と、WebSocket の再接続中も含む。 */
+    private var starting = false
+
+    /** 現在の接続で call.start を送信し、応答を待っている。 */
+    private var startRequested = false
+    private var startTimer: Timer? = null
+
+    private var call: ActiveCall? = null
+
+    /** 親が終了を要求した。call は、サーバーに終了を伝えるまで維持する。 */
+    private var ending = false
+    private var endSent = false
+    private var endTimer: Timer? = null
+
+    /** アプリの画面が表示されたとき、または非表示になったときに呼び出す。 */
+    fun setVisible(visible: Boolean) {
+        this.visible = visible
+        when {
+            !visible -> disconnectIfUnused()
+            signaling == null -> connect()
+            else -> signaling?.retryNow()
+        }
+        publish()
+    }
+
+    /** 不足している設定を子に通知する。マイクの許可がない間は、通話を開始しない。 */
+    fun setMissing(items: Set<MissingItem>) {
+        val next = items.sorted()
+        if (next == missing) return
+        missing = next
+        signaling?.send(DeviceStatus(missing))
+        requestCall()
+        publish()
+    }
+
+    /** 端末がネットワークに接続したときに呼び出す。 */
+    fun onNetworkAvailable() {
+        signaling?.retryNow()
+    }
+
+    /** 親が「終了」を押したときに呼び出す。サーバーの応答を待たずに音声を停止する。 */
+    fun end() {
+        val call = call ?: return
+        if (ending) return
+        ending = true
+        call.close()
+        audio.stop()
+        endTimer = loop.schedule(END_TIMEOUT) {
+            endSent = true
+            disconnectIfUnused()
+            publish()
+        }
+        sendEnd(call)
+        publish()
+    }
+
+    private fun connect() {
+        stopped = null
+        connectFailed = false
+        signaling = Signaling(loop, openWebSocket, object : Signaling.Listener {
+            override fun onOpen() = handleOpen()
+            override fun onMessage(message: Message) {
+                handleMessage(message)
+                publish()
+            }
+
+            override fun onDown(opened: Boolean) {
+                online = false
+                connectFailed = !opened
+                publish()
+            }
+
+            override fun onStopped(reason: StopReason) {
+                signaling = null
+                reset()
+                stopped = reason
+                publish()
+            }
+        }, log)
+    }
+
+    private fun disconnect() {
+        signaling?.close()
+        signaling = null
+        reset()
+    }
+
+    private fun reset() {
+        online = false
+        presence = null
+        finishStarting()
+        closeCall()
+    }
+
+    /** 親がアプリを開いておらず、通話もしていない場合は接続を終了する。 */
+    private fun disconnectIfUnused() {
+        val hasCall = call != null && !(ending && endSent)
+        if (!visible && !starting && !hasCall) disconnect()
+    }
+
+    private fun handleOpen() {
+        online = true
+        presence = null
+        startRequested = false
+        send(DeviceStatus(missing))
+        call?.let { call ->
+            send(CallResume(call.id))
+            if (ending) {
+                sendEnd(call)
+            } else {
+                sendStates(call)
+                call.resend()
+            }
+        }
+        publish()
+    }
+
+    private fun handleMessage(message: Message) {
+        when (message) {
+            is ViewerPresence -> {
+                presence = message
+                viewerName = message.displayName
+                requestCall()
+            }
+            is CallStarted -> startCall(message)
+            is CallEnded -> if (startRequested || message.callId == call?.id) handleEnded(message.reason)
+            is RtcAnswer -> currentCall(message.callId)?.acceptAnswer(message.sdp)
+            is RtcIce -> message.candidate?.let { currentCall(message.callId)?.acceptCandidate(it) }
+            is AudioVolume -> currentCall(message.callId)?.let {
+                audio.setVolume(message.volume)
+                sendAudioState(it)
+            }
+            is ErrorMessage -> handleError(message.code)
+            else -> {}
+        }
+    }
+
+    private fun currentCall(callId: String) = call?.takeIf { it.id == callId && !ending }
+
+    /** 子が待機中の場合に、通話の開始を要求する。 */
+    private fun requestCall() {
+        val presence = presence ?: return
+        if (!online || call != null || startRequested) return
+        if (presence.standby && !presence.busy && MissingItem.MICROPHONE !in missing) {
+            beginStarting()
+            startRequested = true
+            send(CallStart)
+        } else {
+            finishStarting()
+            disconnectIfUnused()
+        }
+    }
+
+    private fun beginStarting() {
+        starting = true
+        startRequested = false
+        if (startTimer != null) return
+        startTimer = loop.schedule(START_TIMEOUT) {
+            finishStarting()
+            if (visible) requestCall() else disconnectIfUnused()
+            publish()
+        }
+    }
+
+    private fun finishStarting() {
+        starting = false
+        startRequested = false
+        startTimer?.cancel()
+        startTimer = null
+    }
+
+    private fun handleError(code: ErrorCode) {
+        if (!startRequested || (code != ErrorCode.BUSY && code != ErrorCode.VIEWER_UNAVAILABLE)) return
+        // 状況が変わると viewer.presence が届くため、それまで待つ。
+        presence = presence?.copy(standby = false, busy = code == ErrorCode.BUSY)
+        finishStarting()
+        disconnectIfUnused()
+    }
+
+    private fun startCall(message: CallStarted) {
+        if (!startRequested) {
+            // 開始を取りやめた後に成立した通話
+            send(CallEnd(message.callId))
+            return
+        }
+        finishStarting()
+        val call = ActiveCall(message, rtcFactory, loop, ::send, ::handleIceStateChange)
+        this.call = call
+        audio.start { this.call?.takeUnless { ending }?.let(::sendAudioState) }
+        sendStates(call)
+        call.start()
+    }
+
+    private fun handleIceStateChange() {
+        call?.let(::sendIceState)
+        publish()
+    }
+
+    private fun handleEnded(reason: EndReason) {
+        log("通話が終了しました: ${reason.name.lowercase()}")
+        closeCall()
+        if (reason == EndReason.VIEWER_RESTARTED) {
+            // 子がページを再読み込みした。アプリが背面にある場合も、続けて届く viewer.presence を待って接続し直す。
+            beginStarting()
+        } else {
+            finishStarting()
+            disconnectIfUnused()
+        }
+    }
+
+    private fun closeCall() {
+        val call = call ?: return
+        endTimer?.cancel()
+        this.call = null
+        if (!ending) {
+            call.close()
+            audio.stop()
+        }
+        ending = false
+        endSent = false
+    }
+
+    /** WebSocket が切断されている場合は、再接続後に送信する。 */
+    private fun sendEnd(call: ActiveCall) {
+        if (!send(CallEnd(call.id))) return
+        endSent = true
+        disconnectIfUnused()
+    }
+
+    private fun sendStates(call: ActiveCall) {
+        sendIceState(call)
+        send(ScreenState(call.id, ScreenSharing.OFF, ScreenReason.NOT_STARTED))
+        sendAudioState(call)
+    }
+
+    private fun sendIceState(call: ActiveCall) {
+        call.iceState?.let { send(CallState(call.id, it)) }
+    }
+
+    private fun sendAudioState(call: ActiveCall) {
+        send(AudioState(call.id, muted = false, micSilenced = false, inPhoneCall = false, volume = audio.volume))
+    }
+
+    private fun send(message: Message): Boolean = signaling?.send(message) ?: false
+
+    private fun publish() {
+        val next = currentState()
+        if (next == state) return
+        state = next
+        onStateChange(next)
+    }
+
+    private fun currentState(): SessionState {
+        stopped?.let { return SessionState.Stopped(it) }
+        if (ending) return SessionState.Ending
+        call?.let { return SessionState.InCall(it.peerName, it.iceState?.let { ice -> ice == IceState.CONNECTED }) }
+        if (starting) return SessionState.Starting(viewerName)
+        if (signaling == null) return SessionState.Closed
+        if (!online) return if (connectFailed) SessionState.Offline else SessionState.Connecting
+        return presence?.let { SessionState.Waiting(it.displayName, it.busy) } ?: SessionState.Connecting
+    }
+
+    private companion object {
+        /** 通話の開始を要求してから、応答を待つ時間 */
+        const val START_TIMEOUT = 30_000L
+
+        /** WebSocket の切断中に終了した場合に、終了の送信を試みる時間 */
+        const val END_TIMEOUT = 10_000L
+    }
+}
