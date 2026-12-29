@@ -26,12 +26,16 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** 端末の登録と通話を、画面とサービスに提供する。メインスレッドで呼び出す。 */
-class CallController(private val context: Context) {
+class CallController(
+    private val context: Context,
+    client: OkHttpClient = OkHttpClient(),
+    createRtcFactory: () -> DeviceRtcFactory = { AndroidRtcFactory(context) },
+) {
     private val loop = MainEventLoop()
     private val store = RegistrationStore(context)
     private val server =
-        Server(BuildConfig.SERVER_URL, "oya-sapo-android/${BuildConfig.VERSION_NAME}", OkHttpClient())
-    private val rtcFactory by lazy { AndroidRtcFactory(context) }
+        Server(BuildConfig.SERVER_URL, "oya-sapo-android/${BuildConfig.VERSION_NAME}", client)
+    private val rtcFactory by lazy(createRtcFactory)
     private val setup = DeviceSetup(context)
     val screenCapture = AndroidScreenCapture(
         context, appVisible = { visible.value }, startCapturer = { rtcFactory.captureScreen(it) },
@@ -122,7 +126,8 @@ class CallController(private val context: Context) {
         }
     }
 
-    private fun startSession(registration: Registration) {
+    /** テストでは Android Keystore を使用できないため、直接呼び出す。 */
+    internal fun startSession(registration: Registration) {
         session?.close()
         lateinit var next: CallSession
         next = CallSession(
