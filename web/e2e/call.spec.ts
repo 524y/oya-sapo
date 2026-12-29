@@ -389,3 +389,28 @@ test("子の回線が60秒間切断されると、マイクを停止して終了
   await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
   await close();
 });
+
+test("通話中にログインの有効期限が切れた場合も案内を表示し、再接続できると消す", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+
+  await viewer.route("**/api/viewer/devices", (route) =>
+    route.fulfill({ status: 302, headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" } }));
+  await signaling.disconnect();
+  const message = viewer.getByText("ログインの有効期限が切れました。通話は続いていますが、再読み込みすると終了します。");
+  await expect(message).toBeInViewport();
+  await expect(viewer.getByRole("button", { name: "終了" })).toBeInViewport({ ratio: 1 });
+  await Promise.all([expectAudio(viewer), expectVideo(viewer)]);
+  await viewer.unroute("**/api/viewer/devices");
+  signaling.blocked = false;
+  await expect(message).toBeHidden();
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});

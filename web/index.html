@@ -10,16 +10,17 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body>
+    <p id="login-required" class="banner" role="alert" hidden>
+      <span id="login-message">ログインの有効期限が切れました。</span>
+      <button type="button" id="reload">再読み込みしてログインする</button>
+    </p>
+
     <main id="home" class="home">
       <header class="brand">
         <img src="/icon.svg" alt="" width="28" height="28" />
         <h1>oya-sapo</h1>
       </header>
 
-      <p id="login-required" class="message warning" role="alert" hidden>
-        ログインの有効期限が切れました。
-        <button type="button" id="reload">再読み込みしてログインする</button>
-      </p>
       <p id="notice" class="message" role="status" hidden></p>
 
       <section id="ready" class="card" aria-labelledby="ready-title">

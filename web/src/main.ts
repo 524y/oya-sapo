@@ -37,6 +37,7 @@ const session = new Session({
 });
 
 let previousPhase: SessionState["phase"] = "idle";
+let previousOnline = false;
 let ticker = 0;
 
 function render(state: SessionState): void {
@@ -49,6 +50,15 @@ function render(state: SessionState): void {
   startButton.disabled = phase !== "idle";
   setText(startButton, phase === "starting" ? "マイクを準備しています" : "待機する");
   setText(byId("standby-status"), state.online ? "待機中" : "サーバーに接続しています");
+  // サーバーに再接続できた場合は、別のページなどでログインが完了している。
+  if (state.online && !previousOnline) loginRequired.hidden = true;
+  previousOnline = state.online;
+  setText(
+    byId("login-message"),
+    phase === "call"
+      ? "ログインの有効期限が切れました。通話は続いていますが、再読み込みすると終了します。"
+      : "ログインの有効期限が切れました。",
+  );
   notice.hidden = !state.notice;
   if (state.notice) setText(notice, noticeLabel(state.notice));
 
