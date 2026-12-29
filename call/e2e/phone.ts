@@ -145,13 +145,22 @@ export class Phone {
   /** 端末を圏外にする。サーバーは切断を検知できず、端末はサーバーからの通知を受信できない。 */
   goOffline(): void {
     this.network.disconnect({ serverNotices: false });
-    this.send("udp off");
+    this.disconnectMedia();
   }
 
   goOnline(): void {
     this.network.reconnect();
-    this.send("udp on");
+    this.reconnectMedia();
     this.send("network_available");
+  }
+
+  /** 端末とサーバーの間の接続を維持したまま、子との間の通信だけを切断する。 */
+  disconnectMedia(): void {
+    this.send("udp off");
+  }
+
+  reconnectMedia(): void {
+    this.send("udp on");
   }
 
   /** Wi-Fi とモバイル回線などを切り替える。 */

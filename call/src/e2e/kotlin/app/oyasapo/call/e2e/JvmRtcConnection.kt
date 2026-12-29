@@ -8,10 +8,10 @@ import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.PeerConnectionObserver
 import dev.onvoid.webrtc.RTCConfiguration
 import dev.onvoid.webrtc.RTCIceCandidate
-import dev.onvoid.webrtc.RTCIceConnectionState
 import dev.onvoid.webrtc.RTCIceGatheringState
 import dev.onvoid.webrtc.RTCIceServer
 import dev.onvoid.webrtc.RTCOfferOptions
+import dev.onvoid.webrtc.RTCPeerConnectionState
 import dev.onvoid.webrtc.RTCRtpTransceiver
 import dev.onvoid.webrtc.RTCRtpTransceiverDirection
 import dev.onvoid.webrtc.RTCRtpTransceiverInit
@@ -93,11 +93,11 @@ class JvmRtcConnection(
                 if (state == RTCIceGatheringState.COMPLETE) listener.onCandidate(null)
             }
 
-            override fun onIceConnectionChange(state: RTCIceConnectionState) {
+            override fun onConnectionChange(state: RTCPeerConnectionState) {
                 when (state) {
-                    RTCIceConnectionState.CONNECTED, RTCIceConnectionState.COMPLETED -> RtcConnection.State.CONNECTED
-                    RTCIceConnectionState.DISCONNECTED -> RtcConnection.State.DISCONNECTED
-                    RTCIceConnectionState.FAILED -> RtcConnection.State.FAILED
+                    RTCPeerConnectionState.CONNECTED -> RtcConnection.State.CONNECTED
+                    RTCPeerConnectionState.DISCONNECTED -> RtcConnection.State.DISCONNECTED
+                    RTCPeerConnectionState.FAILED -> RtcConnection.State.FAILED
                     else -> null
                 }?.let(listener::onStateChange)
             }

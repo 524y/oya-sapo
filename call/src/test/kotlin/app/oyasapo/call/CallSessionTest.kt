@@ -293,6 +293,47 @@ class CallSessionTest {
             assertEquals(listOf(candidate("new")), phone.rtc.candidates)
         }
 
+        /** ICE restart の後は、candidate の組を作成すると DISCONNECTED になり、すべて失敗すると再び FAILED になる。 */
+        @Test
+        @DisplayName("1回目の ICE restart が失敗した場合は、もう一度 ICE restart を行う")
+        fun restartsIceAgain() {
+            phone.startCall()
+            phone.socket.deliver(answer("a"))
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            phone.socket.deliver(answer("b"))
+            phone.socket.take()
+
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.loop.advance(15_000)
+            assertEquals(emptyList<Any>(), phone.socket.take())
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            assertEquals(listOf(RtcOffer("c-1", "offer-3")), phone.socket.take())
+            phone.socket.deliver(answer("c"))
+            phone.connectIce()
+            assertEquals(listOf(false, true, true), phone.rtc.offers)
+            assertEquals(3, phone.rtc.answers.size)
+            assertEquals(inCall, phone.state)
+        }
+
+        @Test
+        @DisplayName("answer を待つ間に接続に失敗した場合は、answer を適用した後に ICE restart を行う")
+        fun failsWhileNegotiating() {
+            phone.startCall()
+            phone.socket.deliver(answer("a"))
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            assertEquals(listOf(false, true), phone.rtc.offers, "同時に交換する offer は1件に限定する")
+            phone.socket.deliver(answer("b"))
+            phone.loop.advance()
+            assertEquals(listOf(false, true, true), phone.rtc.offers)
+        }
+
         @Test
         @DisplayName("子が音量を変更すると、適用後の音量を通知する")
         fun changesVolume() {

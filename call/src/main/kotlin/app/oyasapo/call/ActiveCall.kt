@@ -38,7 +38,7 @@ internal class ActiveCall(
     private var closed = false
     private var offerTimer: Timer? = null
 
-    /** answer を待つ間に回線が切り替わった。answer を適用した後に、もう一度 ICE restart を行う。 */
+    /** offer の交換中に、回線が切り替わったか、接続に失敗した。answer を適用した後に、もう一度 ICE restart を行う。 */
     private var restartPending = false
 
     /** 適用済みの answer の ice-ufrag */
@@ -84,7 +84,7 @@ internal class ActiveCall(
         createOffer(iceRestart = false)
     }
 
-    /** 端末の回線が切り替わったときに呼び出す。ICE の切断を待たずに、新しい回線で接続し直す。 */
+    /** 新しい candidate で接続し直す。端末の回線が切り替わったときは、ICE の切断を待たずに呼び出す。 */
     fun restartIce() {
         // answer には対応する offer を特定する情報がないため、同時に交換する offer は1件に限定する。
         if (negotiation == Negotiation.STABLE) createOffer(iceRestart = true) else restartPending = true
@@ -156,7 +156,8 @@ internal class ActiveCall(
             // 音声がつながってから、親に確認画面の操作を説明できるようにする。
             if (first) screen.request()
         }
-        if (state == RtcConnection.State.FAILED && negotiation == Negotiation.STABLE) createOffer(iceRestart = true)
+        // ICE restart が失敗すると再び FAILED になるため、制限時間に達するまで繰り返す。
+        if (state == RtcConnection.State.FAILED) restartIce()
     }
 
     private fun startConnectionTimer(timeout: Long, reason: EndReason) {

@@ -157,18 +157,18 @@ private class AndroidRtcConnection(
             if (state == PeerConnection.IceGatheringState.COMPLETE) listener.onCandidate(null)
         }
 
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-            Log.i(TAG, "ICE の状態: $state")
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+            Log.i(TAG, "WebRTC の接続の状態: $state")
             when (state) {
-                PeerConnection.IceConnectionState.CONNECTED,
-                PeerConnection.IceConnectionState.COMPLETED -> RtcConnection.State.CONNECTED
-                PeerConnection.IceConnectionState.DISCONNECTED -> RtcConnection.State.DISCONNECTED
-                PeerConnection.IceConnectionState.FAILED -> RtcConnection.State.FAILED
+                PeerConnection.PeerConnectionState.CONNECTED -> RtcConnection.State.CONNECTED
+                PeerConnection.PeerConnectionState.DISCONNECTED -> RtcConnection.State.DISCONNECTED
+                PeerConnection.PeerConnectionState.FAILED -> RtcConnection.State.FAILED
                 else -> null
             }?.let(listener::onStateChange)
         }
 
         override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = Unit
         override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
         override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
         override fun onAddStream(stream: MediaStream) = Unit

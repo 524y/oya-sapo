@@ -248,6 +248,31 @@ test("端末が60秒間圏外になると、背面での画面共有と通話を
   await expectTwoWayAudio(page, phone);
 });
 
+test("1回目の ICE restart が失敗しても、60秒以内に通信できるようになると、同じ通話と画面共有に復帰する", async ({ page, phone }) => {
+  test.setTimeout(150_000);
+  const offers = new Set<string>();
+  page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => {
+    // ICE restart を行うたびに ice-ufrag が変わる。同じ offer の再送は数えない。
+    const ufrag = /"rtc\.offer".*?a=ice-ufrag:(.+?)\\r/.exec(String(payload));
+    if (ufrag) offers.add(ufrag[1]!);
+  }));
+  await startCall(page, phone);
+  await shareScreen(page, phone);
+  phone.clearHistory();
+  expect(offers.size).toBe(1);
+
+  phone.disconnectMedia();
+  await expect.poll(() => offers.size, { message: "2回目の ICE restart", timeout: 55_000 }).toBe(3);
+  await phone.expectState({ name: "InCall", connected: false });
+  phone.reconnectMedia();
+  await phone.expectInCall();
+  await expect(page.locator("#call-status")).toHaveText("通話中");
+  await expectTwoWayAudio(page, phone);
+  await expectVideo(page);
+  expect(phone.history).toEqual(["InCall"]);
+  expect(phone.consentCount).toBe(0);
+});
+
 test("短時間の圏外の場合は、復帰すると同じ通話と画面共有を続ける", async ({ page, phone }) => {
   await startCall(page, phone);
   await shareScreen(page, phone);

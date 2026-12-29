@@ -23,6 +23,11 @@ interface RtcConnection {
 
     fun close()
 
+    /**
+     * ICE だけの状態(iceConnectionState)ではなく、DTLS も含む接続の状態(connectionState)を使用する。
+     * libwebrtc の iceConnectionState は、一度 FAILED になると、接続が回復するまで次の FAILED を通知しない。
+     * このため、ICE restart の失敗を検知できない。
+     */
     enum class State { CONNECTED, DISCONNECTED, FAILED }
 
     /** どのスレッドからも呼び出せる。 */
