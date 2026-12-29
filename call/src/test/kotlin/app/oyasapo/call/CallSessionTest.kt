@@ -45,6 +45,9 @@ class CallSessionTest {
         AudioState("c-1", muted = false, micSilenced = false, inPhoneCall = false, volume = volume)
     private fun candidate(name: String) = IceCandidate(name, "0", 0)
 
+    /** 閲覧ページは、ICE restart を行うたびに ice-ufrag を変更する。 */
+    private fun answer(ufrag: String) = RtcAnswer("c-1", "v=0\r\na=ice-ufrag:$ufrag\r\na=ice-pwd:x\r\n")
+
     @Nested
     @DisplayName("待機と発信")
     inner class Starting {
@@ -429,6 +432,20 @@ class CallSessionTest {
         }
 
         @Test
+        @DisplayName("最初の接続に失敗し、ICE restart で接続した場合も、確認画面を自動で表示する")
+        fun asksAfterFailedAttempt() {
+            phone.connect()
+            phone.beginCall("c-1")
+            phone.socket.deliver(answer("a"))
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            assertEquals(0, phone.screen.requests)
+            assertEquals(SessionState.InCall("太郎", connected = null, ScreenReason.NOT_STARTED), phone.state)
+            phone.connectIce()
+            assertEquals(1, phone.screen.requests)
+        }
+
+        @Test
         @DisplayName("画面のロックで停止した場合は、解除されると確認画面を自動で表示する")
         fun asksAfterUnlock() {
             phone.startCall()
@@ -705,6 +722,377 @@ class CallSessionTest {
             assertEquals(SessionState.Closed, phone.state)
             assertEquals(1000, phone.socket.closeCode)
             assertFalse(phone.loop.hasPendingTasks)
+        }
+    }
+
+    /** 終了の通知を受けた場合と、端末の回線が切断されて通知を受信できない場合の両方を確認する。 */
+    @Nested
+    @DisplayName("時間制限")
+    inner class TimeLimits {
+        private fun assertStopped() {
+            assertFalse(phone.state.isCallActive, "サービスと自動ロックの防止を終了する")
+            assertFalse(phone.audio.active)
+            assertFalse(phone.screen.active)
+            assertFalse(phone.screen.capturing)
+            assertTrue(phone.rtcs.all { it.closed })
+        }
+
+        private fun loseIce() {
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.loop.advance()
+        }
+
+        /** 端末の回線を切断する。再接続は [advanceOffline] で失敗させる。 */
+        private fun goOffline() {
+            phone.socket.fail()
+            loseIce()
+        }
+
+        private fun advanceOffline(seconds: Int) = repeat(seconds) {
+            phone.loop.advance(1_000)
+            phone.socket.fail()
+        }
+
+        @Test
+        @DisplayName("継続の確認や上限時間による終了の通知を背面で受けると、すべて停止して接続も終了する")
+        fun endsByServer() {
+            val reasons = listOf(
+                EndReason.CONFIRM_TIMEOUT, EndReason.MAX_DURATION, EndReason.CONNECTION_LOST, EndReason.CONNECT_TIMEOUT,
+            )
+            for ((index, reason) in reasons.withIndex()) {
+                val id = "c-$index"
+                phone.startCall(id)
+                phone.screen.allow()
+                phone.session.setVisible(false)
+                phone.socket.deliver(ended(reason, id))
+                assertStopped()
+                assertEquals(SessionState.Closed, phone.state)
+                assertEquals(1000, phone.socket.closeCode)
+                assertFalse(phone.loop.hasPendingTasks)
+            }
+        }
+
+        @Test
+        @DisplayName("端末の回線が60秒間切断されると、通知を受信できなくても、背面での共有と通話を終了する")
+        fun endsOfflineInBackground() {
+            phone.startCall()
+            phone.screen.allow()
+            phone.session.setVisible(false)
+            goOffline()
+            advanceOffline(59)
+            assertTrue(phone.screen.capturing)
+            assertTrue(phone.audio.active)
+            advanceOffline(1)
+            assertStopped()
+            assertEquals(SessionState.Closed, phone.state)
+
+            // 背面では接続し直さない。アプリを開き直すと、前の通話を引き継がずに発信する。
+            phone.session.onNetworkChange()
+            assertFalse(phone.loop.hasPendingTasks)
+            phone.connect()
+            assertEquals(listOf(statusOk, CallStart), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("アプリの画面を表示している場合は、終了後も再接続を続け、子が待機すると発信する")
+        fun reconnectsAfterTimeout() {
+            phone.startCall()
+            goOffline()
+            advanceOffline(60)
+            assertStopped()
+            assertEquals(SessionState.Offline, phone.state)
+
+            phone.session.onNetworkAvailable()
+            phone.socket.accept()
+            phone.socket.deliver(presence(standby = false))
+            assertEquals(listOf(statusOk), phone.socket.take())
+            assertEquals(SessionState.Waiting("太郎", busy = false), phone.state)
+            phone.socket.deliver(presence(standby = true))
+            assertEquals(listOf(CallStart), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("サーバーが終了を検知する前に回線が復帰した場合は、新しい通話に置き換える")
+        fun replacesCallAfterTimeout() {
+            phone.startCall()
+            goOffline()
+            advanceOffline(60)
+            phone.session.onNetworkAvailable()
+            phone.socket.accept()
+            phone.socket.deliver(presence(standby = true))
+            assertEquals(listOf(statusOk, CallStart), phone.socket.take())
+            phone.beginCall("c-2")
+            phone.connectIce()
+            assertEquals(inCall, phone.state)
+            assertEquals(2, phone.screen.requests)
+        }
+
+        @Test
+        @DisplayName("サーバーに接続している場合は、端末で終了した後に届いた終了の通知を無視する")
+        fun endsBeforeServer() {
+            phone.startCall()
+            loseIce()
+            repeat(2) {
+                phone.loop.advance(30_000)
+                phone.socket.deliver(PONG)
+            }
+            assertStopped()
+            phone.socket.take()
+            phone.socket.deliver(ended(EndReason.CONNECTION_LOST))
+            phone.socket.deliver(presence(standby = false))
+            assertEquals(emptyList<Any>(), phone.socket.take())
+            assertEquals(SessionState.Waiting("太郎", busy = false), phone.state)
+        }
+
+        @Test
+        @DisplayName("60秒以内に復帰した場合は通話を続け、次の切断からもう一度60秒を計測する")
+        fun resetsLimitAfterRecovery() {
+            phone.startCall()
+            phone.socket.fail()
+            repeat(3) {
+                loseIce()
+                advanceOffline(59)
+                phone.connectIce()
+            }
+            advanceOffline(120)
+            assertEquals(inCall, phone.state, "WebSocket だけの切断では、通話を継続する")
+
+            loseIce()
+            advanceOffline(30)
+            // 切断中に状態が変わっても、計測をやり直さない。
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            advanceOffline(29)
+            assertTrue(phone.state.isCallActive)
+            advanceOffline(1)
+            assertStopped()
+        }
+
+        @Test
+        @DisplayName("最初の接続が完了しない場合は、途中で失敗しても、開始から30秒で終了する")
+        fun connectTimeout() {
+            phone.connect()
+            phone.beginCall("c-1")
+            phone.socket.deliver(answer("a"))
+            phone.session.setVisible(false)
+            phone.socket.fail()
+            advanceOffline(20)
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            advanceOffline(9)
+            assertTrue(phone.state.isCallActive)
+            advanceOffline(1)
+            assertStopped()
+            assertEquals(SessionState.Closed, phone.state)
+            assertFalse(phone.loop.hasPendingTasks)
+        }
+
+        @Test
+        @DisplayName("子のページの開き直しを背面で待つ間に回線が切断された場合も、30秒で終了する")
+        fun offlineWhileRestarting() {
+            phone.startCall()
+            phone.session.setVisible(false)
+            phone.socket.deliver(ended(EndReason.VIEWER_RESTARTED))
+            phone.socket.fail()
+            advanceOffline(29)
+            assertTrue(phone.state.isCallActive)
+            advanceOffline(1)
+            assertStopped()
+            assertEquals(SessionState.Closed, phone.state)
+        }
+
+        @Test
+        @DisplayName("切断中に親が終了した場合は、60秒を待たずに停止し、復帰後に終了を送信する")
+        fun endsWhileOffline() {
+            phone.startCall()
+            goOffline()
+            phone.session.end()
+            assertStopped()
+            advanceOffline(65)
+            phone.session.onNetworkAvailable()
+            phone.socket.accept()
+            assertEquals(listOf(statusOk, CallResume("c-1"), CallEnd("c-1")), phone.socket.take())
+        }
+    }
+
+    @Nested
+    @DisplayName("回線の切り替え")
+    inner class NetworkChange {
+        private fun offers() = phone.socket.take().filterIsInstance<RtcOffer>().map { it.sdp }
+
+        /** 最初の offer と answer の交換が完了した状態まで進める。 */
+        private fun startCall() {
+            phone.startCall()
+            phone.socket.deliver(answer("a"))
+            phone.socket.take()
+        }
+
+        @Test
+        @DisplayName("切断を待たずに WebSocket を接続し直し、復帰の後に ICE restart の offer と candidate を送信する")
+        fun restartsAfterResume() {
+            startCall()
+            val old = phone.socket
+            phone.session.onNetworkChange()
+            assertTrue(old.cancelled)
+            assertNotSame(old, phone.socket)
+            phone.loop.advance()
+            assertEquals(listOf(false, true), phone.rtc.offers)
+            phone.rtc.gather(candidate("new"))
+            phone.loop.advance()
+            assertEquals(inCall, phone.state, "切断が検知されるまでは、通話中の表示を続ける")
+
+            phone.socket.accept()
+            assertEquals(
+                listOf(
+                    statusOk, CallResume("c-1"), CallState("c-1", IceState.CONNECTED),
+                    screenOff(ScreenReason.REQUESTING), audioState(), RtcOffer("c-1", "offer-2"),
+                    RtcIce("c-1", candidate("new")),
+                ),
+                phone.socket.take(),
+            )
+            phone.socket.deliver(answer("b"))
+            assertEquals(2, phone.rtc.answers.size)
+            phone.loop.advance(5_000)
+            assertEquals(emptyList<Any>(), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("切り替え前の接続の終了は無視する")
+        fun ignoresOldSocket() {
+            startCall()
+            val old = phone.socket
+            phone.session.onNetworkChange()
+            phone.socket.accept()
+            old.fail()
+            old.closeByServer(CLOSE_REPLACED)
+            assertEquals(inCall, phone.state)
+            assertEquals(2, phone.sockets.size)
+        }
+
+        @Test
+        @DisplayName("短時間に連続して切り替わった場合は、交換中の offer の完了後に、ICE restart を1回だけ行う")
+        fun repeatedChanges() {
+            startCall()
+            repeat(3) { phone.session.onNetworkChange() }
+            phone.loop.advance()
+            assertEquals(4, phone.sockets.size)
+            assertTrue(phone.sockets.dropLast(1).all { it.cancelled })
+            phone.socket.accept()
+            assertEquals(listOf("offer-2"), offers())
+            phone.socket.deliver(answer("b"))
+            phone.loop.advance()
+            assertEquals(listOf("offer-3"), offers())
+            phone.socket.deliver(answer("c"))
+            assertEquals(listOf(false, true, true), phone.rtc.offers)
+            assertEquals(3, phone.rtc.answers.size)
+            assertEquals(emptyList<Any>(), offers())
+        }
+
+        @Test
+        @DisplayName("再送した offer に対する2件目の answer を、ICE restart の answer とみなさない")
+        fun ignoresStaleAnswer() {
+            phone.connect()
+            phone.beginCall("c-1")
+            phone.session.onNetworkChange()
+            phone.socket.accept()
+            assertEquals(listOf("offer-1"), offers())
+            phone.loop.advance(5_000)
+            assertEquals(listOf("offer-1"), offers())
+
+            phone.socket.deliver(answer("a"))
+            phone.loop.advance()
+            assertEquals(listOf("offer-2"), offers())
+            phone.socket.deliver(answer("a"))
+            assertEquals(1, phone.rtc.answers.size)
+            // answer が届いていないため、offer の再送を続ける。
+            phone.loop.advance(5_000)
+            assertEquals(listOf("offer-2"), offers())
+            phone.socket.deliver(answer("b"))
+            assertEquals(2, phone.rtc.answers.size)
+        }
+
+        @Test
+        @DisplayName("切断の検知の後に切り替わっても、60秒の制限時間を延長しない")
+        fun keepsTimeLimit() {
+            startCall()
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.loop.advance(50_000)
+            phone.session.onNetworkChange()
+            phone.loop.advance(9_999)
+            assertTrue(phone.state.isCallActive)
+            phone.loop.advance(1)
+            assertFalse(phone.state.isCallActive)
+        }
+
+        @Test
+        @DisplayName("切断中に FAILED になり、その後に別の回線に接続した場合も、新しい回線で ICE restart を行う")
+        fun changesAfterFailure() {
+            startCall()
+            phone.socket.fail()
+            phone.rtc.changeState(RtcConnection.State.DISCONNECTED)
+            phone.rtc.changeState(RtcConnection.State.FAILED)
+            phone.loop.advance()
+            assertEquals(listOf(false, true), phone.rtc.offers)
+            phone.session.onNetworkChange()
+            phone.socket.accept()
+            assertEquals(listOf("offer-2"), offers())
+            phone.socket.deliver(answer("b"))
+            phone.loop.advance()
+            assertEquals(listOf("offer-3"), offers())
+        }
+
+        @Test
+        @DisplayName("現在の回線の通知(コールバックの登録の直後など)では、接続し直さない")
+        fun ignoresCurrentNetwork() {
+            startCall()
+            phone.session.onNetworkAvailable()
+            phone.loop.advance()
+            assertEquals(1, phone.sockets.size)
+            assertEquals(listOf(false), phone.rtc.offers)
+        }
+
+        @Test
+        @DisplayName("待機中は、通信できない状態と表示せずに接続し直す")
+        fun whileWaiting() {
+            phone.connect(standby = false)
+            phone.states.clear()
+            phone.session.onNetworkChange()
+            assertEquals(listOf<SessionState>(SessionState.Connecting), phone.states)
+            phone.socket.accept()
+            phone.socket.deliver(presence(standby = true))
+            assertEquals(listOf(statusOk, CallStart), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("発信の途中で切り替わった場合は、再接続後に発信し直す")
+        fun whileStarting() {
+            phone.connect()
+            phone.session.onNetworkChange()
+            assertEquals(SessionState.Starting("太郎"), phone.state)
+            phone.socket.accept()
+            phone.socket.deliver(presence(standby = true))
+            assertEquals(listOf(statusOk, CallStart), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("親が終了した後に切り替わった場合は、終了だけを送信する")
+        fun whileEnding() {
+            startCall()
+            phone.socket.fail()
+            phone.session.end()
+            phone.session.onNetworkChange()
+            phone.socket.accept()
+            assertEquals(listOf(statusOk, CallResume("c-1"), CallEnd("c-1")), phone.socket.take())
+            assertEquals(listOf(false), phone.rtc.offers)
+        }
+
+        @Test
+        @DisplayName("アプリを開いていない場合は、接続しない")
+        fun whileClosed() {
+            phone.session.onNetworkChange()
+            assertTrue(phone.sockets.isEmpty())
+            phone.connect(standby = false)
+            phone.session.setVisible(false)
+            phone.session.onNetworkChange()
+            assertEquals(1, phone.sockets.size)
         }
     }
 

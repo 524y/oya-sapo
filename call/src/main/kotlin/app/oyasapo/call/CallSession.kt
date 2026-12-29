@@ -147,6 +147,15 @@ class CallSession(
         signaling?.retryNow()
     }
 
+    /**
+     * 端末の回線が、Wi-Fi とモバイル回線の間などで切り替わったときに呼び出す。
+     * offer と candidate は、WebSocket の再接続が完了した後に送信する。
+     */
+    fun onNetworkChange() {
+        signaling?.reconnect()
+        if (!ending) call?.restartIce()
+    }
+
     /** 親が「終了」を押したときに呼び出す。サーバーの応答を待たずに音声を停止する。 */
     fun end() {
         val call = call ?: return
@@ -304,6 +313,7 @@ class CallSession(
         finishStarting()
         val call = ActiveCall(
             message, rtcFactory, screenCapture, loop, ::send, ::handleIceStateChange, ::handleScreenChange,
+            ::handleTimeout,
         )
         this.call = call
         audio.start { this.call?.takeUnless { ending }?.let(::sendAudioState) }
@@ -318,6 +328,12 @@ class CallSession(
 
     private fun handleScreenChange() {
         call?.let(::sendScreenState)
+        publish()
+    }
+
+    /** サーバーの応答を待たずに終了する。サーバーも、同じ制限時間で通話を終了する。 */
+    private fun handleTimeout(reason: EndReason) {
+        handleEnded(reason)
         publish()
     }
 

@@ -63,9 +63,7 @@ class CallController(private val context: Context) {
         refreshMissing()
         store.load()?.let(::startSession)
         context.getSystemService(ConnectivityManager::class.java)
-            .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = loop.post { session?.onNetworkAvailable() }
-            })
+            .registerDefaultNetworkCallback(NetworkCallback(), Handler(Looper.getMainLooper()))
     }
 
     /** アプリの画面が表示されたとき、または非表示になったときに呼び出す。 */
@@ -137,6 +135,17 @@ class CallController(private val context: Context) {
     }
 
     private val SessionState.sharesScreen get() = this is SessionState.InCall && screenOffReason == null
+
+    private inner class NetworkCallback : ConnectivityManager.NetworkCallback() {
+        private var current: Network? = null
+
+        /** 登録の直後に現在の回線が通知され、その後は、既定の回線が切り替わるたびに通知される。 */
+        override fun onAvailable(network: Network) {
+            val previous = current
+            current = network
+            if (previous == null || previous == network) session?.onNetworkAvailable() else session?.onNetworkChange()
+        }
+    }
 
     private class MainEventLoop : EventLoop {
         private val handler = Handler(Looper.getMainLooper())

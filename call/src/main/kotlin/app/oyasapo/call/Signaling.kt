@@ -50,6 +50,15 @@ internal class Signaling(
         connect()
     }
 
+    /** 端末の回線が切り替わった場合に、切り替え前の回線を使用する接続を破棄し、すぐに接続し直す。 */
+    fun reconnect() {
+        val old = release()
+        old?.socket?.cancel()
+        attempts = 0
+        if (old?.opened == true) listener.onDown(opened = true)
+        connect()
+    }
+
     /** 送信済みのメッセージを送り終えてから接続を閉じる。 */
     fun close() {
         retry?.cancel()
@@ -84,7 +93,8 @@ internal class Signaling(
 
     private inner class Connection : WebSocketListener() {
         val socket: WebSocket = openWebSocket(this)
-        private var opened = false
+        var opened = false
+            private set
         private var pingTimer: Timer? = null
         private var watchdog: Timer? = startWatchdog(OPEN_TIMEOUT)
 
