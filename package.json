@@ -10,6 +10,7 @@
     "dev": "npm run build:dev -w web && npm run dev -w worker",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run build && npm run build:dev -w web && npm test --workspaces",
-    "test:e2e": "npm run test:e2e -w web"
+    "test:e2e": "npm run test:e2e -w web",
+    "test:android-e2e": "vite build web --mode dev --outDir ../call/build/e2e/web && ./gradlew -q :call:installE2e && tsc -p call/e2e && playwright test --config call/e2e/playwright.config.ts"
   }
 }
