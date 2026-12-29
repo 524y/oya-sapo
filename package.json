@@ -9,7 +9,7 @@
     "deploy": "npm run deploy -w worker",
     "dev": "npm run build:dev -w web && npm run dev -w worker",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm run build && npm test --workspaces",
+    "test": "npm run build && npm run build:dev -w web && npm test --workspaces",
     "test:e2e": "npm run test:e2e -w web"
   }
 }
