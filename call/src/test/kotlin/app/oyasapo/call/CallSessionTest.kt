@@ -33,7 +33,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 class CallSessionTest {
-    private val phone = Phone()
+    private var phone = Phone()
 
     private val statusOk = DeviceStatus(emptyList())
     private val inCall = inCall(ScreenReason.REQUESTING)
@@ -800,6 +800,10 @@ class CallSessionTest {
     inner class TimeLimits {
         private fun assertStopped() {
             assertFalse(phone.state.isCallActive, "サービスと自動ロックの防止を終了する")
+            assertMediaStopped()
+        }
+
+        private fun assertMediaStopped() {
             assertFalse(phone.audio.active)
             assertFalse(phone.screen.active)
             assertFalse(phone.screen.capturing)
@@ -822,13 +826,16 @@ class CallSessionTest {
             phone.socket.fail()
         }
 
+        /** サーバーとの接続を維持したまま、時間を進める。 */
+        private fun advanceOnline(seconds: Int) = repeat(seconds) {
+            phone.loop.advance(1_000)
+            phone.socket.deliver(PONG)
+        }
+
         @Test
         @DisplayName("継続の確認や上限時間による終了の通知を背面で受けると、すべて停止して接続も終了する")
         fun endsByServer() {
-            val reasons = listOf(
-                EndReason.CONFIRM_TIMEOUT, EndReason.MAX_DURATION, EndReason.CONNECTION_LOST, EndReason.CONNECT_TIMEOUT,
-            )
-            for ((index, reason) in reasons.withIndex()) {
+            for ((index, reason) in listOf(EndReason.CONFIRM_TIMEOUT, EndReason.MAX_DURATION).withIndex()) {
                 val id = "c-$index"
                 phone.startCall(id)
                 phone.screen.allow()
@@ -838,6 +845,64 @@ class CallSessionTest {
                 assertEquals(SessionState.Closed, phone.state)
                 assertEquals(1000, phone.socket.closeCode)
                 assertFalse(phone.loop.hasPendingTasks)
+            }
+        }
+
+        /** 子の古い接続がサーバーに残っている場合は、子がページを開き直しても、通話を時間制限で終了するまで発信できない。 */
+        @Test
+        @DisplayName("子と接続できずに背面で終了した場合は、音声と画面の取得を停止してから待機の通知を待ち、子が待機中であれば発信する")
+        fun waitsForViewerInBackground() {
+            for (reason in listOf(EndReason.CONNECTION_LOST, EndReason.CONNECT_TIMEOUT)) {
+                for (standby in listOf(true, false)) {
+                    phone = Phone()
+                    phone.startCall()
+                    phone.screen.allow()
+                    phone.session.setVisible(false)
+                    phone.socket.take()
+                    phone.socket.deliver(ended(reason))
+                    assertMediaStopped()
+                    // フォアグラウンドサービスは背面から開始できないため、終了させない。
+                    assertTrue(phone.state.isCallActive)
+                    phone.socket.deliver(presence(standby))
+                    if (standby) {
+                        assertEquals(listOf(CallStart), phone.socket.take())
+                        phone.beginCall("c-2")
+                        phone.connectIce()
+                        assertEquals(inCall, phone.state)
+                    } else {
+                        assertStopped()
+                        assertEquals(SessionState.Closed, phone.state)
+                        assertEquals(1000, phone.socket.closeCode)
+                        assertFalse(phone.loop.hasPendingTasks)
+                    }
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("端末がサーバーより先に終了した場合も、背面で待機の通知を待つ。届かない場合は30秒で接続を終了する")
+        fun waitsForServerInBackground() {
+            for (notified in listOf(true, false)) {
+                phone = Phone()
+                phone.startCall()
+                phone.session.setVisible(false)
+                loseIce()
+                advanceOnline(60)
+                assertMediaStopped()
+                assertTrue(phone.state.isCallActive)
+                phone.socket.take()
+                if (notified) {
+                    phone.loop.advance(1_000)
+                    phone.socket.deliver(ended(EndReason.CONNECTION_LOST))
+                    assertTrue(phone.state.isCallActive)
+                    phone.socket.deliver(presence(standby = true))
+                    assertEquals(listOf(CallStart), phone.socket.take())
+                } else {
+                    advanceOnline(30)
+                    assertStopped()
+                    assertEquals(SessionState.Closed, phone.state)
+                    assertFalse(phone.loop.hasPendingTasks)
+                }
             }
         }
 
@@ -901,15 +966,13 @@ class CallSessionTest {
         fun endsBeforeServer() {
             phone.startCall()
             loseIce()
-            repeat(2) {
-                phone.loop.advance(30_000)
-                phone.socket.deliver(PONG)
-            }
-            assertStopped()
+            advanceOnline(60)
+            assertMediaStopped()
             phone.socket.take()
             phone.socket.deliver(ended(EndReason.CONNECTION_LOST))
             phone.socket.deliver(presence(standby = false))
             assertEquals(emptyList<Any>(), phone.socket.take())
+            assertStopped()
             assertEquals(SessionState.Waiting("太郎", busy = false), phone.state)
         }
 

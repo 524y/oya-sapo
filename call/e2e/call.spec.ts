@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { expectAudio, expectVideo, startStandby } from "../../web/e2e/helpers.ts";
+import { expectAudio, expectVideo, interceptSignaling, startStandby } from "../../web/e2e/helpers.ts";
 import { Phone } from "./phone.ts";
 
 const test = base.extend<{ phone: Phone }>({
@@ -246,6 +246,32 @@ test("端末が60秒間圏外になると、背面での画面共有と通話を
   await startStandbyWhilePhoneWaits(page);
   await phone.expectInCall();
   await expectTwoWayAudio(page, phone);
+});
+
+test("子が圏外になり、サーバーが切断を検知しないままページを開き直すと、親の操作なしで接続し直す", async ({ page, context, phone }) => {
+  test.setTimeout(150_000);
+  const signaling = await interceptSignaling(page);
+  await startCall(page, phone);
+  await shareScreen(page, phone);
+  phone.hide();
+  phone.clearHistory();
+  await signaling.disconnect({ serverNotices: false });
+  phone.disconnectMedia();
+
+  // ブラウザは、ページを閉じるとサーバーに切断を通知する。通知されない状態を再現するため、元のページは閉じない。
+  const reopened = await context.newPage();
+  await reopened.goto("/");
+  await startStandby(reopened);
+  await phone.expectState({ name: "InCall", connected: false });
+  // 前の通話が60秒で終了するまでは、新しいページに接続しない。
+  await expect.poll(() => phone.history, { timeout: 90_000 }).toEqual(["InCall", "Starting", "InCall"]);
+  expect((await phone.stats()).capturing).toBe(false);
+  phone.reconnectMedia();
+  await phone.expectInCall();
+  await expect(reopened.locator("#call-status")).toHaveText("通話中");
+  await expectTwoWayAudio(reopened, phone);
+  await shareScreen(reopened, phone);
+  expect(phone.history).toEqual(["InCall", "Starting", "InCall"]);
 });
 
 test("1回目の ICE restart が失敗しても、60秒以内に通信できるようになると、同じ通話と画面共有に復帰する", async ({ page, phone }) => {

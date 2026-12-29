@@ -331,7 +331,7 @@ class CallSession(
         publish()
     }
 
-    /** サーバーの応答を待たずに終了する。サーバーも、同じ制限時間で通話を終了する。 */
+    /** サーバーの応答を待たずに終了する。サーバーも、同じ制限時間で通話を終了し、待機の状態を通知する。 */
     private fun handleTimeout(reason: EndReason) {
         handleEnded(reason)
         publish()
@@ -340,8 +340,8 @@ class CallSession(
     private fun handleEnded(reason: EndReason) {
         log("通話が終了しました: ${reason.name.lowercase()}")
         closeCall()
-        if (reason == EndReason.VIEWER_RESTARTED) {
-            // 子がページを再読み込みした。アプリが背面にある場合も、続けて届く viewer.presence を待って接続し直す。
+        if (online && reason in VIEWER_MAY_RETURN) {
+            // アプリが背面にある場合も、続けて届く viewer.presence を待ち、子が待機中であれば接続し直す。
             beginStarting()
         } else {
             finishStarting()
@@ -421,5 +421,12 @@ class CallSession(
 
         /** WebSocket の切断中に終了した場合に、終了の送信を試みる時間 */
         const val END_TIMEOUT = 10_000L
+
+        /**
+         * 子がページを開き直して待機している可能性がある、通話の終了の理由。子の古い接続が切断されたことを
+         * サーバーが検知できない場合は、開き直しても、時間制限で終了するまで前の通話が続く。
+         */
+        val VIEWER_MAY_RETURN =
+            setOf(EndReason.VIEWER_RESTARTED, EndReason.CONNECTION_LOST, EndReason.CONNECT_TIMEOUT)
     }
 }

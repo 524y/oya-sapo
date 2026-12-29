@@ -3,6 +3,7 @@ package app.oyasapo
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
 import android.content.Intent
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -147,6 +148,23 @@ class CallTest {
         changeIce(RtcConnection.State.DISCONNECTED)
         idle(59)
         assertRunning()
+        idle(1)
+        assertStopped()
+    }
+
+    /** 子がページを開き直した可能性がある場合は、マイクと画面の取得を停止してから、待機の通知を待つ。 */
+    @Test
+    fun waitsForViewerInBackground() {
+        startCall()
+        shareScreen()
+        deliver(CallEnded("c-1", EndReason.CONNECTION_LOST))
+        assertFalse(rtc.capturing)
+        assertTrue(rtc.closed)
+        assertEquals(0, overlays)
+        assertEquals(AudioManager.MODE_NORMAL, app.getSystemService(AudioManager::class.java).mode)
+        assertFalse(shadowOf(service.get()).isStoppedBySelf)
+        idle(29)
+        assertFalse(shadowOf(service.get()).isStoppedBySelf)
         idle(1)
         assertStopped()
     }
