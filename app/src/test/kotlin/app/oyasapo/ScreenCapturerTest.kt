@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Point
 import android.graphics.SurfaceTexture
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
@@ -48,6 +49,8 @@ class ScreenCapturerTest {
     @Test
     @Config(qualifiers = "w360dp-h720dp-port-xxhdpi")
     fun resizesOnRotation() {
+        // Android 11 以前の resize() は映像を正しく変更しないため、作り直す。
+        val recreates = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
         val projection = Shadow.newInstanceOf(MediaProjection::class.java)
         projection.registerCallback(object : MediaProjection.Callback() {}, null)
         val surfaces = mutableListOf<Surface>()
@@ -56,13 +59,17 @@ class ScreenCapturerTest {
             sizes += size
             Surface(SurfaceTexture(0)).also { surfaces += it }
         }
-        val display = Shadow.extract<FakeMediaProjection>(projection).display!!
-        assertEquals(listOf(720 to 1440), display.sizes)
-        assertSame(surfaces[0], display.target)
+        val fake = Shadow.extract<FakeMediaProjection>(projection)
+        val first = fake.display!!
+        assertEquals(listOf(720 to 1440), first.sizes)
+        assertSame(surfaces[0], first.target)
 
         RuntimeEnvironment.setQualifiers("+land")
         looper.idle()
-        assertEquals(listOf(720 to 1440, 1440 to 720), display.sizes)
+        val display = fake.display!!
+        assertEquals(if (recreates) 2 else 1, fake.displays.size)
+        assertEquals(if (recreates) listOf(1440 to 720) else listOf(720 to 1440, 1440 to 720), display.sizes)
+        assertEquals("使用しなくなった VirtualDisplay を解放する", recreates, first.released)
         assertEquals(listOf(Size(720, 1440), Size(1440, 720)), sizes)
         assertNotSame(surfaces[0], surfaces[1])
         assertSame(surfaces[1], display.target)
@@ -72,7 +79,21 @@ class ScreenCapturerTest {
         assertTrue(display.released)
         RuntimeEnvironment.setQualifiers("+port")
         looper.idle()
-        assertEquals("停止後は変更しない", 2, display.sizes.size)
+        assertEquals("停止後は変更しない", 2, sizes.size)
+    }
+
+    /** 共有の停止が通知される前に回転した場合も、アプリを終了させない。 */
+    @Test
+    @Config(qualifiers = "w360dp-h720dp-port-xxhdpi")
+    fun ignoresRotationAfterStop() {
+        val projection = Shadow.newInstanceOf(MediaProjection::class.java)
+        projection.registerCallback(object : MediaProjection.Callback() {}, null)
+        val mirror = ScreenMirror(ApplicationProvider.getApplicationContext(), projection) { Surface(SurfaceTexture(0)) }
+        projection.stop()
+        RuntimeEnvironment.setQualifiers("+land")
+        looper.idle()
+        mirror.close()
+        assertTrue(Shadow.extract<FakeMediaProjection>(projection).display!!.released)
     }
 
     private object Pixels : VideoFrame.Buffer {

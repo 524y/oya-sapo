@@ -3,7 +3,9 @@ package app.oyasapo
 import android.content.Context
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
@@ -56,25 +58,21 @@ class ScreenCapturer(
 }
 
 /**
- * 端末の画面を Surface に複製する。端末が回転した場合は、VirtualDisplay を再利用して大きさを変更する。
+ * 端末の画面を Surface に複製し、端末が回転した場合は大きさを変更する。
  *
  * @param surface 指定した大きさの映像を受け取る Surface を作成する。
  */
 class ScreenMirror(
     context: Context,
-    projection: MediaProjection,
+    private val projection: MediaProjection,
     private val surface: (Size) -> Surface,
 ) : AutoCloseable {
     private val displays = context.getSystemService(DisplayManager::class.java)
     private val density = context.resources.displayMetrics.densityDpi
     private var size = captureSize()
     private var target = surface(size)
-    private val virtualDisplay = checkNotNull(
-        projection.createVirtualDisplay(
-            "oya-sapo", size.width, size.height, density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, target, null, null,
-        ),
-    ) { "画面の取得を開始できませんでした" }
+    private var virtualDisplay: VirtualDisplay? =
+        checkNotNull(createVirtualDisplay()) { "画面の取得を開始できませんでした" }
 
     private val listener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
@@ -91,9 +89,14 @@ class ScreenMirror(
 
     override fun close() {
         displays.unregisterDisplayListener(listener)
-        virtualDisplay.release()
+        virtualDisplay?.release()
         target.release()
     }
+
+    private fun createVirtualDisplay(): VirtualDisplay? = projection.createVirtualDisplay(
+        "oya-sapo", size.width, size.height, density,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, target, null, null,
+    )
 
     private fun resize() {
         val next = captureSize()
@@ -101,8 +104,20 @@ class ScreenMirror(
         size = next
         val previous = target
         target = surface(next)
-        virtualDisplay.resize(next.width, next.height, density)
-        virtualDisplay.surface = target
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android 14 以降では、同じ MediaProjection から2回作成できないため、再利用する。
+            virtualDisplay?.resize(next.width, next.height, density)
+            virtualDisplay?.surface = target
+        } else {
+            // Android 11 以前の resize() は、変更前の幅で映像を切り抜くため、作り直す。
+            virtualDisplay?.release()
+            virtualDisplay = try {
+                createVirtualDisplay()
+            } catch (_: SecurityException) {
+                // 回転と同時に共有が停止した場合。停止は MediaProjection.Callback で通知される。
+                null
+            }
+        }
         previous.release()
     }
 

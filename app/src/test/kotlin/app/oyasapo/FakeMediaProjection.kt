@@ -4,19 +4,20 @@ import android.content.Intent
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Handler
 import android.view.Surface
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 
-/** Android 14 以降と同じ制限(使用の順序と回数)を確認する MediaProjection */
+/** 使用の順序と、Android のバージョンごとの作成の回数の制限を確認する MediaProjection */
 @Implements(MediaProjection::class)
 class FakeMediaProjection {
     private val callbacks = mutableListOf<MediaProjection.Callback>()
     val hasCallback: Boolean get() = callbacks.isNotEmpty()
-    var display: FakeVirtualDisplay? = null
-        private set
+    val displays = mutableListOf<FakeVirtualDisplay>()
+    val display: FakeVirtualDisplay? get() = displays.lastOrNull()
     var stopped = false
         private set
 
@@ -37,9 +38,12 @@ class FakeMediaProjection {
         callback: VirtualDisplay.Callback?, handler: Handler?,
     ): VirtualDisplay {
         check(hasCallback) { "コールバックを登録する前に VirtualDisplay を作成しました" }
-        if (display != null) throw SecurityException("VirtualDisplay を2回作成しました")
+        if (stopped) throw SecurityException("停止した MediaProjection を使用しました")
+        if (display != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            throw SecurityException("VirtualDisplay を2回作成しました")
+        }
         val display = Shadow.newInstanceOf(VirtualDisplay::class.java)
-        this.display = Shadow.extract<FakeVirtualDisplay>(display).also {
+        displays += Shadow.extract<FakeVirtualDisplay>(display).also {
             it.sizes += width to height
             it.target = surface
         }
