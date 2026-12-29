@@ -15,7 +15,7 @@ test("待機 → 自動接続 → 音声と映像の送受信 → 終了", async
   await expect(parent.getByRole("status")).toHaveText("太郎さんとつながっています");
   // 画面共有の開始前から、双方向の音声が届く。
   await Promise.all([expectAudio(viewer), expectAudio(parent)]);
-  await expect(viewer.getByText("「開始」を押すように伝えてください")).toBeVisible();
+  await expect(viewer.getByText("「開始」または「画面を共有」を押すように伝えてください")).toBeVisible();
 
   await parent.getByRole("button", { name: "開始" }).click();
   await expectVideo(viewer);

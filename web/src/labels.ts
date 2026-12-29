@@ -16,7 +16,9 @@ const END_LABELS: Record<EndReason, string> = {
 
 const SCREEN_LABELS: Record<ScreenReason, string> = {
   not_started: "画面共有はまだ始まっていません。",
-  requesting: "相手の端末に確認画面が表示されています。「開始」を押すように伝えてください。",
+  // 確認画面のボタンの名前は、Android のバージョンによって異なる。
+  requesting:
+    "相手の端末に確認画面を表示しています。「開始」または「画面を共有」を押すように伝えてください。確認画面が見えない場合は、アプリを開くように伝えてください。",
   denied: "画面共有が許可されませんでした。",
   stopped_by_device: "相手の端末で画面共有が停止されました。",
   screen_locked: "相手の端末がロックされたため、画面共有が停止しました。",
