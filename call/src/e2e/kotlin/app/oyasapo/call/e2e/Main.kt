@@ -65,6 +65,7 @@ private fun outputState(state: SessionState) = output("state") {
         is SessionState.InCall -> {
             put("peerName", state.peerName)
             put("connected", state.connected)
+            put("screen", state.screenOffReason?.name ?: "SHARING")
         }
         is SessionState.Waiting -> put("viewerName", state.viewerName)
         is SessionState.Stopped -> put("reason", state.reason.name)
@@ -79,6 +80,7 @@ fun main(args: Array<String>) {
     val loop = ExecutorEventLoop()
     val audio = MemoryAudio()
     val device by lazy { JvmAudioDevice() }
+    val screen by lazy { JvmScreen { output("consent") } }
     var session: CallSession? = null
     var missing = emptySet<MissingItem>()
 
@@ -87,8 +89,9 @@ fun main(args: Array<String>) {
         session = session ?: CallSession(
             loop = loop,
             openWebSocket = { server.openWebSocket(token, it) },
-            rtcFactory = { servers, listener -> JvmRtcConnection(device, servers, listener) },
+            rtcFactory = { servers, listener -> JvmRtcConnection(device, screen, servers, listener) },
             audio = audio,
+            screenCapture = screen,
             log = { System.err.println(it) },
             onStateChange = ::outputState,
         )
@@ -111,6 +114,11 @@ fun main(args: Array<String>) {
                 "open" -> open()
                 "hide" -> session!!.setVisible(false)
                 "end" -> session!!.end()
+                "allow" -> screen.answer(allowed = true)
+                "deny" -> screen.answer(allowed = false)
+                "stop_screen" -> screen.stopByUser()
+                "lock" -> screen.lock()
+                "unlock" -> screen.unlock()
                 "missing" -> {
                     missing = command.drop(1).map { MissingItem.valueOf(it.uppercase()) }.toSet()
                     session?.setMissing(missing)
@@ -118,6 +126,7 @@ fun main(args: Array<String>) {
                 "stats" -> output("stats") {
                     put("receivedLevel", if (session == null) 0 else device.receivedLevel.get())
                     put("volume", audio.volume)
+                    put("capturing", screen.capturing)
                 }
                 else -> error("未定義の操作です: ${command[0]}")
             }

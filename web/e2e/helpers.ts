@@ -91,11 +91,13 @@ export function dominantFrequency(page: Page): Promise<number | null> {
   });
 }
 
-/** 相手の疑似マイクの音が届き、再生されていることを確認する。 */
-export async function expectAudio(page: Page, { timeout = 15_000 } = {}): Promise<void> {
+/** 相手が送信した音(既定は疑似マイクの音)が届き、再生されていることを確認する。 */
+export async function expectAudio(
+  page: Page, { frequency = FAKE_MICROPHONE_FREQUENCY, timeout = 15_000 } = {},
+): Promise<void> {
   await expect
-    .poll(async () => Math.abs(((await dominantFrequency(page)) ?? 0) - FAKE_MICROPHONE_FREQUENCY), {
-      message: "受信した音と疑似マイクの音の周波数の差", timeout,
+    .poll(async () => Math.abs(((await dominantFrequency(page)) ?? 0) - frequency), {
+      message: "受信した音と送信した音の周波数の差", timeout,
     })
     .toBeLessThan(30);
 }

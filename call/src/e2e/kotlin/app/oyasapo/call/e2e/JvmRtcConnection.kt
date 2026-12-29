@@ -70,6 +70,7 @@ class JvmAudioDevice {
 /** JVM 用の WebRTC による実装。transceiver の構成は Android 版と同じとする。 */
 class JvmRtcConnection(
     device: JvmAudioDevice,
+    screen: JvmScreen,
     iceServers: List<IceServer>,
     private val listener: RtcConnection.Listener,
 ) : RtcConnection {
@@ -110,8 +111,11 @@ class JvmRtcConnection(
     init {
         val microphone = device.factory.createAudioTrack("microphone", device.source)
         connection.addTransceiver(microphone, direction(RTCRtpTransceiverDirection.SEND_RECV))
-        connection.addTransceiver(MediaType.VIDEO, direction(RTCRtpTransceiverDirection.SEND_ONLY))
     }
+
+    private val screenTrack = device.factory.createVideoTrack("screen", screen.source)
+    private val screenSender =
+        connection.addTransceiver(MediaType.VIDEO, direction(RTCRtpTransceiverDirection.SEND_ONLY)).sender
 
     override val localSdp: String? get() = connection.localDescription?.sdp
 
@@ -131,6 +135,8 @@ class JvmRtcConnection(
     override fun addCandidate(candidate: IceCandidate) = connection.addIceCandidate(
         RTCIceCandidate(candidate.sdpMid.orEmpty(), candidate.sdpMLineIndex ?: -1, candidate.candidate),
     )
+
+    override fun setScreenEnabled(enabled: Boolean) = screenSender.replaceTrack(if (enabled) screenTrack else null)
 
     override fun close() = connection.close()
 

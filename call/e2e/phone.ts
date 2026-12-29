@@ -10,7 +10,7 @@ import { expect } from "@playwright/test";
 const BUILD = join(import.meta.dirname, "../build/e2e");
 
 interface Output {
-  type: "ready" | "state" | "paired" | "pairing_failed" | "stats";
+  type: "ready" | "state" | "consent" | "paired" | "pairing_failed" | "stats";
   [key: string]: unknown;
 }
 
@@ -106,6 +106,31 @@ export class Phone {
   /** 「終了」を押す。 */
   end(): void {
     this.send("end");
+  }
+
+  /** 画面共有の確認画面が表示されるまで待ち、回答する。 */
+  async answerConsent(allowed: boolean): Promise<void> {
+    await this.expectState({ name: "InCall", screen: "REQUESTING" });
+    this.send(allowed ? "allow" : "deny");
+  }
+
+  /** ステータスバーなどから画面共有を停止する。 */
+  stopScreen(): void {
+    this.send("stop_screen");
+  }
+
+  /** 端末をロックする。Android 15 QPR1 以降と同じく、画面共有が停止する。 */
+  lock(): void {
+    this.send("lock");
+  }
+
+  unlock(): void {
+    this.send("unlock");
+  }
+
+  /** 画面共有の確認画面を表示した回数 */
+  get consentCount(): number {
+    return this.outputs.filter(({ type }) => type === "consent").length;
   }
 
   setMissing(...items: string[]): void {
