@@ -135,6 +135,8 @@ export function initDevices(handlers: { onLoginRequired: () => void }): void {
   pairing.dialog.addEventListener("close", () => {
     clearTimeout(timer);
     setText(pairing.code, "");
+    // 登録の検知後に、端末が最初の接続を完了している場合がある。
+    void refreshDevices();
   });
   for (const element of document.querySelectorAll<HTMLElement>("[data-close]")) {
     element.addEventListener("click", () => element.closest("dialog")!.close());
