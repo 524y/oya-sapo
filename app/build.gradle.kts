@@ -5,15 +5,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-/** 端末や利用者ごとに異なる設定。local.properties、Gradle のプロパティ、環境変数の順に参照する。 */
+/** リポジトリに含めない設定。Gradle のプロパティ、local.properties、環境変数の順に参照する。 */
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use(::load)
 }
 fun setting(property: String, environment: String): String? =
     listOf(
-        localProperties.getProperty(property),
         providers.gradleProperty(property).orNull,
+        localProperties.getProperty(property),
         providers.environmentVariable(environment).orNull,
     ).firstOrNull { !it.isNullOrBlank() }
 
@@ -42,7 +42,8 @@ android {
                 storeFile = rootProject.file(keystoreFile)
                 storePassword = setting("oyasapo.keystorePassword", "OYASAPO_KEYSTORE_PASSWORD")
                 keyAlias = setting("oyasapo.keyAlias", "OYASAPO_KEY_ALIAS")
-                keyPassword = setting("oyasapo.keyPassword", "OYASAPO_KEY_PASSWORD")
+                // PKCS12 形式では、鍵と保管庫のパスワードが同じになる。
+                keyPassword = storePassword
             }
         }
     }
