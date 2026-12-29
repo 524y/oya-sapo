@@ -234,6 +234,17 @@ class OyaSapoAppTest {
         }
     }
 
+    /** スイッチの場所と名前は、Android のバージョンによって異なる。 */
+    @Test
+    @Config(sdk = [29, 36])
+    fun explainsUnusedAppSwitch() {
+        setupCompleted = false
+        missing = setOf(MissingItem.UNUSED_APP_RESTRICTIONS)
+        show()
+        val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "次の画面の下のほう" else "次の画面で「権限」を押し"
+        compose.onNodeWithText(location, substring = true).assertIsDisplayed()
+    }
+
     /** 案内の途中でも、通話が始まると「終了」のある画面を表示する。 */
     @Test
     fun showsCallDuringSetup() {
