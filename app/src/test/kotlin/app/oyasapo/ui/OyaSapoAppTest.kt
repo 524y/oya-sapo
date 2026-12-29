@@ -110,6 +110,7 @@ class OyaSapoAppTest {
         }
         assertStatus("太郎さんとつなぎ直しています", SessionState.InCall("太郎", connected = false, screenOffReason = null))
         assertStatus("終了しました", SessionState.Ending)
+        assertStatus("終了しました。もう一度つなぐときは、アプリを開き直してください", SessionState.Ended)
         assertStatus("つながりが切れました。アプリを開き直してください", SessionState.Stopped(StopReason.REPLACED))
         assertStatus("この端末は登録されていません。ご家族に連絡してください", SessionState.Stopped(StopReason.REVOKED))
     }

@@ -33,6 +33,7 @@ fun SessionState.text(resources: Resources): String {
             peerName,
         )
         SessionState.Ending -> resources.getString(R.string.status_ending)
+        SessionState.Ended -> resources.getString(R.string.status_ended)
         is SessionState.Stopped -> resources.getString(
             when (reason) {
                 StopReason.REPLACED -> R.string.status_replaced

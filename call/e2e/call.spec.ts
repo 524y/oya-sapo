@@ -99,13 +99,15 @@ test("ペアリング → 待機 → 自動接続 → 双方向の音声と画�
   await expectTwoWayAudio(page, phone);
 });
 
-test("親が終了すると、子の待機が解除され、自動で再接続しない", async ({ page, phone }) => {
+test("親が終了すると、子の待機が解除され、もう一度待機するまで接続しない", async ({ page, phone }) => {
   await startCall(page, phone);
   phone.end();
   await expect(page.locator("#notice")).toHaveText("相手の端末で「終了」が押されました。");
   await phone.expectState({ name: "Waiting" });
   await page.waitForTimeout(1_000);
   expect(phone.state).toMatchObject({ name: "Waiting" });
+  await startStandbyWhilePhoneWaits(page);
+  await phone.expectInCall();
 });
 
 test("画面共有の拒否、再開の依頼、端末での停止", async ({ page, phone }) => {

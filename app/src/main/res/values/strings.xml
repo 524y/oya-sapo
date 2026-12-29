@@ -17,6 +17,7 @@
     <string name="status_not_sharing">%1$sとつながっています。画面は見えていません</string>
     <string name="status_reconnecting">%1$sとつなぎ直しています</string>
     <string name="status_ending">終了しました</string>
+    <string name="status_ended">終了しました。もう一度つなぐときは、アプリを開き直してください</string>
     <string name="status_replaced">つながりが切れました。アプリを開き直してください</string>
     <string name="status_revoked">この端末は登録されていません。ご家族に連絡してください</string>
     <string name="status_microphone">声を届けるために、マイクの許可が必要です</string>

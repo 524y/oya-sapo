@@ -24,6 +24,7 @@ import app.oyasapo.call.protocol.ScreenReason
 import app.oyasapo.call.protocol.ScreenRequest
 import app.oyasapo.call.protocol.ScreenSharing
 import app.oyasapo.call.protocol.ScreenState
+import app.oyasapo.call.protocol.ViewerPresence
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotSame
@@ -733,6 +734,51 @@ class CallSessionTest {
             phone.socket.deliver(ended(EndReason.ENDED_BY_DEVICE))
             phone.socket.deliver(presence(standby = false))
             assertEquals(SessionState.Waiting("太郎", busy = false), phone.state)
+        }
+
+        @Test
+        @DisplayName("親の終了と同時に子がページを開き直した場合は、もう一度待機するまで発信しない")
+        fun endsWhileViewerReloads() {
+            for (reason in listOf(EndReason.VIEWER_RESTARTED, EndReason.CONNECTION_LOST, EndReason.CONNECT_TIMEOUT)) {
+                phone = Phone()
+                phone.startCall()
+                phone.session.end()
+                phone.socket.take()
+                phone.socket.deliver(ended(reason))
+                phone.socket.deliver(presence(standby = true))
+                assertEquals(emptyList<Any>(), phone.socket.take())
+                assertEquals(SessionState.Ended, phone.state)
+
+                phone.socket.deliver(presence(standby = false))
+                assertEquals(SessionState.Waiting("太郎", busy = false), phone.state)
+                phone.socket.deliver(presence(standby = true))
+                assertEquals(listOf(CallStart), phone.socket.take())
+            }
+        }
+
+        @Test
+        @DisplayName("親が終了した後に別の子が待機中の場合は、アプリを開き直すまで発信しない")
+        fun waitsForReopening() {
+            phone.startCall()
+            phone.session.end()
+            phone.socket.deliver(ended(EndReason.ENDED_BY_DEVICE))
+            phone.socket.take()
+            phone.socket.deliver(ViewerPresence(standby = true, "花子", busy = false))
+            assertEquals(SessionState.Ended, phone.state)
+
+            // 設定の変更と再接続では、発信しない。
+            phone.session.setMissing(setOf(MissingItem.OVERLAY))
+            phone.socket.fail()
+            phone.loop.advance(700)
+            phone.socket.accept()
+            phone.socket.deliver(ViewerPresence(standby = true, "花子", busy = false))
+            assertEquals(0, phone.sockets.sumOf { socket -> socket.take().count { it is CallStart } })
+            assertEquals(SessionState.Ended, phone.state)
+
+            phone.session.setVisible(false)
+            assertEquals(SessionState.Closed, phone.state)
+            phone.connect()
+            assertEquals(1, phone.socket.take().count { it is CallStart })
         }
 
         @Test

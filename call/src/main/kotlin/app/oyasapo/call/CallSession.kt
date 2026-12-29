@@ -69,6 +69,9 @@ sealed interface SessionState {
     /** 親が通話を終了し、サーバーの応答を待っている。 */
     data object Ending : SessionState
 
+    /** 親が通話を終了した後も、待機中の子がいる。アプリを開き直すか、待機が一度解除されるまで発信しない。 */
+    data object Ended : SessionState
+
     data class Stopped(val reason: StopReason) : SessionState
 
     /** 通話の開始から終了までの間は true。フォアグラウンドサービスを実行する条件とする。 */
@@ -121,8 +124,15 @@ class CallSession(
     private var endSent = false
     private var endTimer: Timer? = null
 
+    /**
+     * 親が通話を終了したため、発信を保留している。終了と同時に子がページを開き直した場合や、
+     * 別の子が待機中の場合に、親の意図に反して再び発信することを防ぐ。
+     */
+    private var held = false
+
     /** アプリの画面が表示されたとき、または非表示になったときに呼び出す。 */
     fun setVisible(visible: Boolean) {
+        if (visible && !this.visible) held = false
         this.visible = visible
         when {
             !visible -> disconnectIfUnused()
@@ -161,6 +171,7 @@ class CallSession(
         val call = call ?: return
         if (ending) return
         ending = true
+        held = true
         call.close()
         audio.stop()
         endTimer = loop.schedule(END_TIMEOUT) {
@@ -246,6 +257,7 @@ class CallSession(
             is ViewerPresence -> {
                 presence = message
                 viewerName = message.displayName
+                if (!message.standby) held = false
                 requestCall()
             }
             is CallStarted -> startCall(message)
@@ -268,7 +280,7 @@ class CallSession(
     private fun requestCall() {
         val presence = presence ?: return
         if (!online || call != null || startRequested) return
-        if (presence.standby && !presence.busy && MissingItem.MICROPHONE !in missing) {
+        if (presence.standby && !presence.busy && !held && MissingItem.MICROPHONE !in missing) {
             beginStarting()
             startRequested = true
             send(CallStart)
@@ -340,7 +352,7 @@ class CallSession(
     private fun handleEnded(reason: EndReason) {
         log("通話が終了しました: ${reason.name.lowercase()}")
         closeCall()
-        if (online && reason in VIEWER_MAY_RETURN) {
+        if (online && !held && reason in VIEWER_MAY_RETURN) {
             // アプリが背面にある場合も、続けて届く viewer.presence を待ち、子が待機中であれば接続し直す。
             beginStarting()
         } else {
@@ -412,7 +424,9 @@ class CallSession(
         if (starting) return SessionState.Starting(viewerName)
         if (signaling == null) return SessionState.Closed
         if (!online) return if (connectFailed) SessionState.Offline else SessionState.Connecting
-        return presence?.let { SessionState.Waiting(it.displayName, it.busy) } ?: SessionState.Connecting
+        val presence = presence ?: return SessionState.Connecting
+        if (held && presence.standby && !presence.busy) return SessionState.Ended
+        return SessionState.Waiting(presence.displayName, presence.busy)
     }
 
     private companion object {
