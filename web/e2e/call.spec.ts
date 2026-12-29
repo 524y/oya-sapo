@@ -390,6 +390,53 @@ test("子の回線が60秒間切断されると、マイクを停止して終了
   await close();
 });
 
+test("音量の操作中は端末の値を反映せず、操作の後は実際の音量を表示する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  const { callId } = signaling.sent.find((m) => m.callId)!;
+  /** 端末の音量ボタンなどで、音量が変更された場合の通知 */
+  const notify = (volume: number) =>
+    signaling.route!.send(JSON.stringify({
+      v: 1, type: "audio.state", callId, muted: false, micSilenced: false, inPhoneCall: false, volume,
+    }));
+  const value = viewer.locator("#volume-value");
+  const slider = viewer.getByRole("slider");
+  await expect(value).toHaveText("70%");
+
+  // 操作の後も、スライダーにはフォーカスが残る。
+  await slider.focus();
+  for (let i = 0; i < 3; i++) await viewer.keyboard.press("ArrowRight");
+  await expect(parent.locator("#volume")).toHaveText("85");
+  await expect(value).toHaveText("85%");
+  await viewer.waitForTimeout(600);
+  notify(43);
+  await expect(value).toHaveText("43%");
+
+  // ドラッグ中は、操作している値を表示し続ける。
+  const box = (await slider.boundingBox())!;
+  const [y, left, right] = [box.y + box.height / 2, box.x + box.width * 0.2, box.x + box.width * 0.6];
+  await viewer.mouse.move(left, y);
+  await viewer.mouse.down();
+  await viewer.mouse.move(right, y);
+  const dragged = await value.textContent();
+  expect(dragged).not.toBe("43%");
+  notify(30);
+  await viewer.waitForTimeout(700);
+  await expect(value).toHaveText(dragged!);
+  await viewer.mouse.up();
+  await expect(parent.locator("#volume")).toHaveText(dragged!.replace("%", ""));
+  await viewer.waitForTimeout(600);
+  notify(57);
+  await expect(value).toHaveText("57%");
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});
+
 test("マイクが取り外されると警告し、別のマイクが接続されると再開する", async ({ browser }) => {
   const { viewer, parent, close } = await openPages(browser);
   await viewer.addInitScript(() => {
