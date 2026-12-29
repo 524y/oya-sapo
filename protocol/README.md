@@ -24,7 +24,8 @@
 7. WebSocket の終了コードが `4001`(新しい接続に置き換え)または `4403`(登録の解除)の場合は、再接続しない。
 8. `Authorization: Bearer <端末トークン>` に加えて、アプリを識別する `User-Agent` を送信する。`workers.dev` では、ライブラリの既定の `User-Agent` が Browser Integrity Check で拒否される場合がある。
 9. WebSocket の接続直後に、`call.start` と `call.resume` より先に `device.status` を送信する。再接続時も同じとし、内容が変わった場合にも送信する。`missing` には、不足している設定を `microphone`、`notifications`、`overlay`、`unused_app_restrictions` で列挙する。不足がない場合も、空の配列を送信する。送信しない場合は、以前に報告した警告が閲覧ページに残る。
-10. ICE restart の offer は、前の offer に対する answer を適用した後に送信する。再送した offer に対する2件目の answer は、`ice-ufrag` が適用済みの answer と同じであることで判別し、無視する。
-11. 最初の接続が30秒以内に完了しない場合と、ICE の切断が60秒続いた場合は、`call.ended` を待たずに通話を終了する。端末が圏外の場合は、`call.ended` を受信できないためである。終了した通話に `call.resume` を送信しない。
+10. ICE restart の offer は、前の offer に対する answer を適用した後に送信する。接続の失敗は `connectionState` の `failed` で検知し、失敗するたびに ICE restart を行う。`iceConnectionState` は、接続が回復するまで2回目の `failed` を通知しない場合がある。再送した offer に対する2件目の answer は、`ice-ufrag` が適用済みの answer と同じであることで判別し、無視する。
+11. 最初の接続が30秒以内に完了しない場合と、ICE の切断が60秒続いた場合は、`call.ended` を待たずに通話を終了する。端末が圏外の場合は、`call.ended` を受信できないためである。終了した通話に `call.resume` を送信しない。WebSocket が接続中の場合は、続けて届く `viewer.presence` を待ち、子が待機中であれば規則1に従って発信する。
+12. 親が「終了」を押した後は、`standby: false` の `viewer.presence` を受信するか、親がアプリを開き直すまで、規則1の自動送信を行わない。別の子が待機中の場合は、通話の終了後も `standby: true` が届くためである。
 
 [`web/test-page/parent.ts`](../web/test-page/parent.ts) は、規則1〜9に沿った親役の実装例です。
