@@ -55,3 +55,12 @@ test("セキュリティヘッダーを付けて配信する", async ({ request 
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["permissions-policy"]).toContain("microphone=(self)");
 });
+
+test("開発サーバーは、ローカルと Android エミュレーター以外のホスト名を拒否する", async ({ request }) => {
+  // 許可したホスト名では、GET に対応していないため 405 を返す。
+  const status = async (host: string) =>
+    (await request.get("/api/device/pair", { headers: { Host: host } })).status();
+  expect(await status("localhost:8787")).toBe(405);
+  expect(await status("10.0.2.2:8787")).toBe(405);
+  expect(await status("example.com")).toBe(403);
+});
