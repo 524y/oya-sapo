@@ -1,6 +1,6 @@
-# Cloudflare の設定手順
+# Cloudflare と Android アプリの設定手順
 
-リポジトリの所有者が、最初に1回だけ行う手順です。画面の名称は、2026年12月時点の Cloudflare の公式ドキュメントに基づきます。実際の画面では未確認です。
+リポジトリの所有者が行う手順です。手順1から8は、最初に1回だけ行います。画面の名称は、2026年12月時点の Cloudflare と Google の公式ドキュメントに基づきます。実際の画面では未確認です。
 
 ## 作業の全体像
 
@@ -12,6 +12,11 @@
 | 4 | Access の application と Public path override を設定する | `ACCESS_AUD` |
 | 5 | Worker の secret を登録する | - |
 | 6 | 動作を確認する | - |
+| 7 | Android アプリの署名鍵を作成し、保管する | 署名鍵の SHA-256 フィンガープリント |
+| 8 | Google の限定配布アカウントを作成し、パッケージ名を登録する | - |
+| 9 | 配布用の APK を作成し、親の端末にインストールする | - |
+
+手順7と8は、Cloudflare の設定とは独立しているため、先に行うこともできます。
 
 手順5が完了するまで、API はすべての要求を拒否します。手順2から4の間は、閲覧ページの画面だけが URL を知っている人に表示されますが、端末の登録や通話はできません。
 
@@ -122,7 +127,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 | WebSocket が接続できる | 「待機する」を押す | 「サーバーに接続しています」から「待機中」に変わる |
 | ペアリングコードを発行できる | 「端末を追加」を押す | 8桁のコードが表示される |
 
-音声と画面の確認は、Android アプリの完成後に行います。
+音声の確認は、手順9の後に行います。
 
 ### 期待する結果にならない場合
 
@@ -136,6 +141,102 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 ログは、Worker の **Observability** で確認できます。トークン、ペアリングコード、SDP、ICE candidate は記録されません。
 
+## 7. Android アプリの署名鍵を作成する
+
+署名鍵は、アプリの更新が同じ作成者によるものであることを Android が確認するために使用します。**署名鍵を失うと、インストール済みのアプリを更新できなくなり、手順8の登録もやり直しになります。**
+
+1. リポジトリの外に、鍵を保管するディレクトリを作成する。
+2. そのディレクトリで次のコマンドを実行する。`keytool` は JDK に含まれる。
+
+   ```bash
+   keytool -genkeypair -keystore oyasapo-release.jks -storetype PKCS12 \
+     -alias oyasapo -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=oya-sapo"
+   ```
+
+3. パスワードを入力する。半角の英数字と記号だけを使用し、パスワード管理ツールで生成して保存する。
+4. SHA-256 フィンガープリントを表示し、控える。手順8で使用する。フィンガープリントは公開しても問題ない。
+
+   ```bash
+   keytool -list -v -keystore oyasapo-release.jks -alias oyasapo
+   ```
+
+5. `oyasapo-release.jks` を、PC とは別の場所(パスワード管理ツールの添付ファイル、暗号化した USB メモリなど)に**2か所以上**保管する。保管した複製に手順4のコマンドを実行し、同じ値が表示されることを確認する。
+
+鍵とパスワードを、リポジトリ、Issue、チャットに書き込まないでください。`*.jks` と `*.keystore` は `.gitignore` の対象に含まれています。
+
+## 8. Google の限定配布アカウントで登録する
+
+2027年から、Google Play 以外で配布するアプリにも、開発者とパッケージ名の登録が必要になります。日本での開始日は公表されていません。背景は[設計書](design.md)の第10章を参照してください。
+
+### アカウントの作成
+
+事前に、使用する Google アカウントの2段階認証プロセスを有効にし、連絡用のメールアドレスを用意します。
+
+1. [Android Developer Console](https://android.google.com/developerconsole/developers) を開き、Google アカウントでログインする。
+2. アカウントの種類で **limited distribution** を選択する。料金と身分証明書の提出は不要である。限定配布から通常の配布には変更できるが、逆の変更はできない。
+3. Google のお支払いプロファイル(氏名と住所)を関連付け、連絡用のメールアドレスを登録する。
+
+### パッケージ名の登録
+
+1. **Packages** のページを開き、パッケージ名に `app.oyasapo` を入力する。
+2. 手順7で控えた SHA-256 フィンガープリントを入力する。状態が **In review** になる。
+3. 所有の証明を求められた場合は、表示された文字列をファイルに保存し、署名した APK をアップロードする。
+   - 文字列を保存するファイルの名前と場所は、画面の指示に従う。APK の assets ディレクトリに含める必要があるため、このリポジトリでは `app/src/main/assets/` に作成する。
+   - APK は手順9で作成する。
+4. 状態が **Registered** になり、メールで通知されるのを待つ。
+
+一度も配布していないパッケージ名を、所有の証明なしで登録できるかは確認できていません。
+
+### 親の端末の登録
+
+登録できる端末は50台までです。日本で登録が必須になるまでは、この操作は不要です。次の手順は、公式ヘルプの検索結果の要約に基づきます。ヘルプの本文は確認できていません。
+
+1. Android Developer Console で端末を追加し、識別用の名前を入力する。
+2. 親の端末が手元にある場合は、表示された QR コードを端末で読み取る。手元にない場合は、表示されたリンクを親に送る。リンクの有効期限は7日間である。
+3. 親の端末で内容を確認して同意し、表示された認証コードを Android Developer Console に入力する。
+
+## 9. 配布用の APK を作成する
+
+この手順は、署名鍵を保管している PC で行います。必要な開発環境は [README.md](../README.md) を参照してください。
+
+1. リポジトリ直下の `local.properties` に次の内容を追加する。このファイルは `.gitignore` の対象に含まれている。`<ホスト名>` は、手順2で控えたホスト名に置き換える。Windows の場合も、パスの区切りには `/` を使用する。
+
+   ```properties
+   oyasapo.serverUrl=https://<ホスト名>
+   oyasapo.keystoreFile=/path/to/oyasapo-release.jks
+   oyasapo.keystorePassword=<手順7のパスワード>
+   oyasapo.keyAlias=oyasapo
+   ```
+
+   パスワードをファイルに保存しない場合は、代わりに環境変数で指定する。
+
+   | `local.properties` での名前 | 環境変数 |
+   |---|---|
+   | `oyasapo.serverUrl` | `OYASAPO_SERVER_URL` |
+   | `oyasapo.keystoreFile` | `OYASAPO_KEYSTORE_FILE` |
+   | `oyasapo.keystorePassword` | `OYASAPO_KEYSTORE_PASSWORD` |
+   | `oyasapo.keyAlias` | `OYASAPO_KEY_ALIAS` |
+
+2. 2回目以降の配布では、`app/build.gradle.kts` の `versionCode` を1つ増やし、`versionName` を変更する。`versionCode` が前回以下の場合は、端末での更新に失敗する。
+3. APK を作成する。Windows では `gradlew.bat` を使用する。
+
+   ```bash
+   ./gradlew assembleRelease
+   ```
+
+4. `app/build/outputs/apk/release/app-release.apk` が作成されたことを確認する。`app-release-unsigned.apk` が作成された場合は、署名鍵の設定が読み込まれていない。
+5. 署名を確認する。`apksigner` は、Android SDK の `build-tools/<バージョン>/` にある。表示される SHA-256 の値が、手順7で控えた値と一致することを確認する(区切りの `:` と大文字・小文字の違いは無視する)。
+
+   ```bash
+   apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+   ```
+
+6. APK を親の端末に送り(Quick Share、Google ドライブなど)、端末でファイルを開いてインストールする。提供元不明のアプリに関する確認が表示された場合は、使用したアプリからのインストールを許可する。
+7. アプリを開き、閲覧ページの「端末を追加」で発行したコードと端末名を入力する。続けて表示される確認画面で、マイクと通知を許可する。
+8. 閲覧ページで「待機する」を押し、親の端末でアプリを開いて、双方の声が届くことを確認する。
+
+端末を登録し直す場合は、アプリの状態の画面を長押しして設定を開き、「登録し直す」を押します。
+
 ## 参照した資料
 
 - [TURN の認証情報](https://developers.cloudflare.com/realtime/turn/generate-credentials/)
@@ -145,3 +246,6 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 - [Worker での Access と WebSocket の制限](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
 - [セッションの有効期間](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
 - [Worker の secret](https://developers.cloudflare.com/workers/configuration/secrets/)
+- [Google: 限定配布アカウント](https://developer.android.com/developer-verification/guides/limited-distribution)、[端末の追加(公式ヘルプ。本文は未確認)](https://support.google.com/android-developer-console/answer/17131204)
+- [Google: Android Developer Console とパッケージ名の登録](https://developer.android.com/developer-verification/guides/android-developer-console)
+- [Google: 開発者確認の FAQ](https://developer.android.com/developer-verification/guides/faq)
