@@ -169,6 +169,18 @@ class CallTest {
         assertStopped()
     }
 
+    /** サービスが通話の終了を処理する前に次の発信が始まった場合は、サービスを停止しない。 */
+    @Test
+    fun keepsServiceForNextCall() {
+        startCall()
+        socket.deliver(CallEnded("c-1", EndReason.ENDED_BY_VIEWER))
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        assertFalse(controller.state.value.isCallActive)
+        deliver(ViewerPresence(standby = true, displayName = "花子", busy = false))
+        assertTrue(controller.state.value.isCallActive)
+        assertFalse(shadowOf(service.get()).isStoppedBySelf)
+    }
+
     @Test
     fun allowsScreenToTurnOffWhenParentEnds() {
         startCall()

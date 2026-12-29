@@ -44,7 +44,8 @@ class CallService : Service() {
                 if (state.isCallActive) {
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
                     overlay.update((state as? SessionState.InCall)?.peerName.takeUnless { visible })
-                } else {
+                } else if (!controller.state.value.isCallActive) {
+                    // 通話の終了を処理する前に、次の通話が始まる場合がある。
                     stopSelf()
                 }
             }
