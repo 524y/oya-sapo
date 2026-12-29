@@ -1,0 +1,485 @@
+# oya-sapo 設計書
+
+- 作成日: 2026-12-29
+- 更新日: 2026-12-29
+- 状態: 実装と実機確認は未着手
+- 対象: 第1段階(音声通話と画面閲覧)を詳細に、第2段階は概要のみ記載
+
+## 1. 目的と範囲
+
+離れて暮らす親の Android スマートフォンやタブレットを、子がブラウザから音声で案内しながらサポートする。
+
+| 段階 | 提供する機能 |
+|---|---|
+| 第1段階 | アプリを開くと始まる双方向の音声通話と親の画面の閲覧、端末のペアリング、子のログイン |
+| 第2段階 | 子がブラウザで指定した位置を、親の画面にマーカーとして表示 |
+
+### 設計の優先事項
+
+**サポート時の親の操作を最小にする。** 判断や設定が必要な操作は、初期設定で済ませるか、子の側で行う。
+
+### 対象外の機能
+
+次の機能は対象外とする。
+
+- **遠隔操作**: ユーザー補助の権限が必要になる。詐欺対策の制限と Google Play の審査の対象にもなるため、音声とマーカーで案内する。
+- **無人での閲覧**: 親がアプリを開いていない間は接続しない。技術的な制約ではなく、親が知らない間に画面が見える状態を避けるためである。
+- **録画と録音**: 実装しない。サーバーにも映像と音声を保存しない。
+- **プッシュ通知**: 子からの呼び出し(FCM)と、子へのブラウザ通知は実装しない。必要になった時点で再検討する。
+- **複数人での同時閲覧**: 1回の通話は親1台と子1人に限定する。
+
+## 2. 全体構成
+
+```mermaid
+flowchart LR
+    subgraph Parent[親の端末]
+        App[Android アプリ<br>Kotlin + WebRTC]
+    end
+    subgraph CF[Cloudflare]
+        W[Worker<br>API と閲覧ページの配信]
+        DO[(Durable Object<br>端末・通話の管理)]
+        TURN[Realtime TURN<br>中継サーバー]
+        W --- DO
+    end
+    subgraph Child[子の PC・スマートフォン]
+        B[ブラウザ]
+    end
+    App <-->|WebSocket: 接続情報の交換| W
+    B <-->|WebSocket: 接続情報の交換| W
+    App <==>|WebRTC: 音声と画面| B
+    App <-.->|直接通信できない場合| TURN
+    B <-.->|直接通信できない場合| TURN
+```
+
+| 構成要素 | 採用技術 | 役割 |
+|---|---|---|
+| 親アプリ | Kotlin、Jetpack Compose、`io.getstream:stream-webrtc-android` | 音声の送受信、画面の取得と送信 |
+| 閲覧ページ | TypeScript、Vite | 待機の開始、画面の表示、音声の送受信、端末の管理 |
+| サーバー | Cloudflare Workers、Durable Objects(SQLite) | 認証、接続情報の交換、TURN 認証情報の発行 |
+| 中継 | Cloudflare Realtime TURN | 端末間で直接通信できない場合の中継 |
+
+### 方式の選定理由
+
+| 方式 | 判定 | 理由 |
+|---|---|---|
+| Android アプリ + WebRTC | 採用 | エコー除去、遅延の制御、回線に応じた画質調整が WebRTC に含まれる |
+| 親側もブラウザだけで実装 | 不採用 | Android 版 Chrome は `getDisplayMedia` に対応していない |
+| H.264 を WebSocket で Worker 経由にする | 不採用 | エコー除去と遅延の制御を自作する必要がある |
+| Cloudflare Realtime SFU | 不採用 | 1対1の通信では TURN で足りると公式 FAQ に記載されている |
+
+## 3. 利用の流れ
+
+### 親の操作
+
+| 場面 | 親の操作 |
+|---|---|
+| サポートの開始 | アプリのアイコンをタップする |
+| 画面共有の許可 | 自動で表示される確認画面で「開始」をタップする(毎回)。PC で任意の設定を行った端末では不要 |
+| 音量の調整 | なし(開始時に自動で設定し、子がブラウザから変更できる) |
+| 電話からアプリの通話への切り替え | なし(電話が終了すると自動で切り替わる) |
+| サポートの終了 | なし(子が終了する)。親が終了することもできる |
+
+### 初期設定(子が親の端末で行う)
+
+初回だけ行う。PC は使用しない。
+
+1. APK を親の端末に送り(Quick Share、Google ドライブなど)、「不明なアプリのインストール」を許可してインストールする。
+2. アプリの案内に沿って、マイク、通知、「他のアプリの上に重ねて表示」を許可する。
+3. 「使用していないアプリ」の制限を、設定画面で無効にする。
+4. 閲覧ページの「端末を追加」でペアリングコード(8桁)を発行し、親の端末に入力して端末名(例: 母のスマホ)を登録する。
+5. アプリのアイコンをホーム画面の見つけやすい位置に置く。
+6. 試験通話で音声と画面を確認する。
+
+毎回の「開始」のタップも省略したい端末では、PC で任意の設定を行う(第6章を参照)。
+
+### サポート時
+
+1. 子が閲覧ページで「待機する」を押す。この操作で、ブラウザのマイクと音声再生も有効になる。
+2. 電話などで、親にアプリを開くよう伝える。
+3. 親がアプリを開くと、**音声通話が自動で始まる。**
+4. 続けて画面共有の確認画面が自動で表示される。子が声で案内し、親が「開始」をタップすると画面共有が始まる。
+5. 子が「終了」を押す。待機は自動で解除される。
+
+親が先にアプリを開いた場合は、「○○さんの準備を待っています」と表示し、子が待機を始めた時点で自動的に接続する。子が待機していない間は接続しないため、誤ってアプリを開いても通話は始まらない。
+
+## 4. 通信の設計
+
+### 接続の手順
+
+```mermaid
+sequenceDiagram
+    participant A as 親アプリ
+    participant S as Worker / Durable Object
+    participant B as 閲覧ページ
+    B->>S: WebSocket 接続(Access の JWT)
+    B->>S: viewer.standby(true)
+    Note over A: 親がアプリを開く
+    A->>S: WebSocket 接続(端末トークン)
+    S->>A: viewer.presence(待機中)
+    A->>S: call.start(自動送信)
+    S->>A: call.started(iceServers)
+    S->>B: call.started(iceServers)
+    A->>S: rtc.offer
+    S->>B: rtc.offer
+    B->>S: rtc.answer
+    S->>A: rtc.answer
+    A-->>B: rtc.ice を双方向に交換(サーバー経由)
+    Note over A,B: 音声通話を開始
+    Note over A: 確認画面を自動で表示し、親が許可<br>(任意の設定を行った端末では省略)
+    A->>S: screen.state(sharing)
+    S->>B: screen.state(sharing)
+    Note over A,B: 画面を表示
+```
+
+### WebRTC の構成
+
+- `RTCPeerConnection` は1本とし、offer は常に Android 側が作成する。
+- 最初の offer に音声(`sendrecv`)と映像(`sendonly`)の両方の transceiver を含める。画面共有の開始時は `RtpSender.setTrack()` で映像トラックを設定するだけにして、再ネゴシエーションを不要にする。
+- ネットワークの切り替え(Wi-Fi とモバイル回線)では、Android 側から ICE restart を行う。
+- WebSocket が切断されても通話は継続する。再接続後に `callId` で通話へ復帰する。
+
+### 映像の設定
+
+| 項目 | 初期値 | 補足 |
+|---|---|---|
+| 解像度 | 短辺 720px | 縦横比は端末の画面に合わせる |
+| フレームレート | 最大 15fps | 画面の操作案内には動画の滑らかさが不要 |
+| 最大ビットレート | 2 Mbps | 静止画面では自動的に下がる |
+| 帯域不足時の優先 | 解像度を維持 | 文字の判読を優先し、フレームレートを下げる |
+| コーデック | H.264(ハードウェア)、VP8 の順 | AQUOS sense4 での発熱と遅延を計測して確定する |
+
+### WebSocket のメッセージ
+
+JSON 形式で、共通項目は `v`(プロトコルの版、初版は 1)、`type`、`callId` とする。
+
+| type | 送信元 | 内容 |
+|---|---|---|
+| `viewer.standby` | 子 | 待機の開始と解除 |
+| `viewer.presence` | サーバー | 待機中の子の有無と表示名を親に通知 |
+| `call.start` | 親 | 通話の開始を要求。待機中の子がいる場合に自動で送信 |
+| `call.started` | サーバー | 通話の成立。`iceServers` を含む |
+| `call.confirm` / `call.continue` | サーバー / 子 | 継続の確認、継続の応答 |
+| `call.end` / `call.ended` | 親・子 / サーバー | 終了の要求、終了の通知(理由を含む) |
+| `call.resume` | 親・子 | WebSocket 再接続後の復帰 |
+| `rtc.offer` / `rtc.answer` / `rtc.ice` | 親・子 | SDP と ICE candidate の転送 |
+| `screen.request` | 子 | 停止した画面共有の再開を依頼 |
+| `screen.state` | 親 | `off` / `sharing` と理由 |
+| `audio.state` | 親・子 | ミュート、マイク無音、電話中の通知 |
+| `audio.volume` | 子 | 親の端末の音量を変更 |
+| `error` | サーバー | エラーコード |
+
+### 状態遷移
+
+```mermaid
+stateDiagram-v2
+    [*] --> connecting: call.start
+    connecting --> active: ICE 接続完了
+    connecting --> ended: 30秒以内に接続できない
+    active --> reconnecting: ICE 切断
+    reconnecting --> active: ICE restart 成功
+    reconnecting --> ended: 60秒経過
+    active --> ended: 終了操作・上限時間
+    ended --> [*]
+```
+
+画面共有の状態(`off` / `sharing`)は通話の状態とは別に管理する。画面共有が止まっても音声通話は継続する。
+
+通話できるのは同時に1台だけとする。別の端末がアプリを開いた場合は、サポート中であることを表示する。
+
+## 5. サーバーの設計
+
+### エンドポイント
+
+| パス | 認証 | 用途 |
+|---|---|---|
+| `/` と静的ファイル | Cloudflare Access | 閲覧ページ |
+| `/api/viewer/ws` | Access の JWT + `Origin` の検証 | 閲覧ページの WebSocket |
+| `/api/viewer/pairing-codes` | Access の JWT | ペアリングコードの発行 |
+| `/api/viewer/devices` | Access の JWT | 端末の一覧、名前の変更、失効 |
+| `/api/device/pair` | ペアリングコード + レート制限 | 端末トークンの発行 |
+| `/api/device/ws` | 端末トークン(`Authorization` ヘッダー) | 親アプリの WebSocket |
+
+### Durable Object
+
+1家族につき1つの `FamilyHub` を使用する。初版は1家族だけを想定し、固定の名前で生成する。
+
+- WebSocket Hibernation API を使用し、待機中の Duration 課金を発生させない。`setTimeout` は休止を妨げるため、時間制限には Alarm を使用する。
+- 子の待機状態は、待機を宣言した WebSocket が接続中であることを条件とする。閲覧ページを閉じると待機は解除される。
+- 死活確認は `setWebSocketAutoResponse()` で応答する。
+- 休止とコードの更新に備え、通話の状態は SQLite に保存する。
+
+| テーブル | 主な列 |
+|---|---|
+| `devices` | `id`、`name`、`token_hash`、`created_at`、`last_seen_at`、`revoked_at` |
+| `pairing_codes` | `code_hash`、`expires_at`、`failed_attempts` |
+| `calls` | `id`、`device_id`、`state`、`started_at`、`ended_at`、`end_reason` |
+
+### TURN の認証情報
+
+- 通話の成立時に `generate-ice-servers` を親用と子用に1回ずつ呼び出し、`call.started` で配布する。
+- 有効期間(TTL)は4時間とし、通話の上限3時間より長くする。
+- `TURN_KEY_ID` と `TURN_KEY_API_TOKEN` は Worker の secret に保存し、アプリとブラウザには渡さない。
+
+## 6. Android アプリの設計
+
+### 対応バージョン
+
+| 項目 | 値 | 理由 |
+|---|---|---|
+| `minSdk` | 29(Android 10) | AQUOS sense4 の発売時の OS |
+| `targetSdk` | 36(Android 16) | 37 にすると、LAN 内の直接通信に `ACCESS_LOCAL_NETWORK` の許可が必要になる |
+| ABI | `arm64-v8a`、`armeabi-v7a` | 実機向け |
+
+### 権限
+
+| 権限 | 用途 | 許可の時期 |
+|---|---|---|
+| `RECORD_AUDIO` | 音声通話 | 初期設定 |
+| `POST_NOTIFICATIONS`(Android 13 以降) | 通話中の通知 | 初期設定 |
+| `SYSTEM_ALERT_WINDOW` | 終了ボタンの常時表示、自動ロックの防止 | 初期設定 |
+| `WAKE_LOCK` | 自動ロックの防止(代替手段) | マニフェストのみ |
+| `FOREGROUND_SERVICE_MICROPHONE`、`FOREGROUND_SERVICE_MEDIA_PROJECTION` | 通話と画面共有の継続 | マニフェストのみ |
+| 画面共有の許可 | 画面の取得 | **共有のたび**(任意の設定を行った端末では不要) |
+
+Android 15 以降では、ストア以外からインストールしたアプリの `SYSTEM_ALERT_WINDOW` が「制限付き設定」の対象になるという報告がある。その場合は、アプリ情報の画面で「制限付き設定を許可」を選択してから権限を付与する。権限がない場合は、終了ボタンを通知に表示し、自動ロックの防止には WakeLock を使用する。
+
+### 初期設定の案内画面
+
+初回の起動時に、必要な許可を1つずつ表示し、対応する設定画面を開く。すべての許可がそろうまでは、不足している項目を表示する。
+
+Android 11 以降では、数か月使用していないアプリの権限が自動で取り消される。サポート用のアプリは使用間隔が長くなるため、`createManageUnusedAppRestrictionsIntent()` の設定画面を開き、この制限を無効にする。権限が不足している場合や制限が有効な場合は、子の閲覧ページに警告を表示する。
+
+### PC での任意の設定(確認画面の省略)
+
+画面共有の確認画面を省略したい端末だけ、PC から次のコマンドを一度実行する。`<package>` は確定したパッケージ名に置き換える。
+
+```bash
+adb shell appops set <package> PROJECT_MEDIA allow
+```
+
+- TeamViewer などの遠隔サポートアプリでも使われている方法だが、公式ドキュメントには記載がない。機能するかを実機で確認する。
+- アプリの処理は、設定の有無にかかわらず同じとする。設定がない場合や機能しない場合は、Android の確認画面が表示される。
+- 画面共有は、**親がアプリを開き、認証済みの子が待機している場合だけ**開始する。共有中は相手の名前と「終了」ボタンを常に表示する。
+- 設定後は、親の端末の USB デバッグを無効にする。
+
+### フォアグラウンドサービスの起動順序
+
+1. 通話の開始時(親がアプリを開き、前面にある間)に、`microphone` 型でサービスを開始する。Android 10 には `microphone` 型がないため、型の指定を省略する。
+2. `createScreenCaptureIntent()` の結果を受け取ってから、`microphone | mediaProjection` 型で `startForeground()` を再度呼び出す。
+3. その後に `getMediaProjection()` を呼び出し、`MediaProjection.Callback` を登録して `VirtualDisplay` を生成する。
+
+Android 14 以降では `createConfigForDefaultDisplay()` を指定し、アプリ単位の共有ではなく画面全体の共有に固定する。
+
+### 画面取得クラスの自作
+
+ライブラリ付属の `ScreenCapturerAndroid` は使用せず、`VideoCapturer` を自作する。
+
+- **理由**: 版 1.3.10 の `changeCaptureFormat()` は、`VirtualDisplay` を破棄して `createVirtualDisplay()` を再度呼び出す(クラスファイルで確認済み)。Android 14 以降では、同じ `MediaProjection` に対する2回目の呼び出しが `SecurityException` になる。このため、画面の回転に対応できない。
+- **対応**: 回転時は `VirtualDisplay.resize()` と `setSurface()` を使用し、`VirtualDisplay` を再利用する。
+
+### 自動ロックの防止
+
+通話の開始から終了まで、親の端末が自動ロックされないようにする。Android 15 QPR1 以降では、ロックすると画面共有が終了するためである。
+
+| 優先順位 | 方法 | 使用する条件 |
+|---|---|---|
+| 1 | 終了ボタンのウィンドウに `FLAG_KEEP_SCREEN_ON` を設定する | `SYSTEM_ALERT_WINDOW` の権限がある |
+| 2 | `PowerManager` の `SCREEN_BRIGHT_WAKE_LOCK` を取得する | 権限がない、または1の方法が実機で機能しない |
+
+- 通話の終了時に解除し、端末の自動ロックの設定は変更しない。
+- 1の方法は、公式ドキュメントでは Activity での使用が推奨されている。サービスが表示するウィンドウで機能するかを実機で確認する。
+- 2の方法は非推奨の API のため、代替手段に限定する。
+- 親が電源ボタンを押した場合のロックは防止できない。その場合の動作は次の表のとおりとする。
+
+### Android のバージョンによる動作の違い
+
+| 場面 | Android 14 以前(AQUOS sense4 を含む) | Android 15 以降 |
+|---|---|---|
+| 電源ボタンによる画面ロック | 共有は継続する | QPR1 以降は OS が共有を終了する(QPR1 より前は左の列と同じ)。ロックの解除後に確認画面を自動で表示する。PC で任意の設定を行った端末では、自動で再開する |
+| 通知の内容 | 子に見える | OS が非表示にする |
+| パスワードの入力欄 | アプリの実装によっては子に見える | OS が非表示にする |
+
+対面でのサポートと同じ範囲の情報が子に見えることは、許容する。このため、親が画面を隠すための一時停止機能は設けない。
+
+一方、Android 15 以降で OS が非表示にする内容と、銀行アプリなど画面の取得を禁止しているアプリの画面は、子から見えない。パスワードや認証コードの入力は親が自分で行い、子は操作だけを音声で案内する。
+
+### 終了忘れの防止
+
+- 通話中は画面端に「終了」ボタンを常に表示する。
+- 通話の開始から60分ごとに、**子の閲覧ページに**継続の確認を表示し、1分以内に応答がなければ共有と通話を終了する。自動ロックを防止しているため、放置すると電池を消費し続けるためである。
+- 子との接続が60秒以上切れた場合は、共有と通話を終了する。
+- 通話の上限は3時間とする。
+
+### 音声
+
+- スピーカーを既定の出力とする。親が画面を見ながら話すためである。
+- WebRTC のエコー除去とノイズ抑制を使用する。
+- 通常の電話の通話中は、OS がアプリのマイク入力を無音にする。`AudioRecordingCallback` で検知し、子に `audio.state` で通知する。
+- 電話の通話中にアプリを開いた場合は、画面だけを共有する。`AudioManager` のモードで電話の終了を検知し、アプリの音声通話へ自動で切り替える。子は画面が表示されたことを確認してから電話を切る。
+- 通話の開始時に、通話音量が小さい場合は最大値の70%まで上げ、終了時に元の値へ戻す。通話中は子がブラウザから変更できる。
+
+### 画面構成
+
+起動後の画面にはボタンを置かず、接続の状態だけを大きな文字で表示する。
+
+| 状態 | 表示 |
+|---|---|
+| 子が待機していない | 「○○さんの準備を待っています」 |
+| 接続中・通話中 | 「○○さんとつながっています。画面が見えています」と「終了」ボタン |
+| 通信できない | 「インターネットにつながっていません」 |
+
+接続が完了したら、アプリは自動で背面に移動し、親が元の画面をそのまま操作できるようにする。背面でも通話と共有を継続し、相手の名前と「終了」ボタンを画面端に表示する。設定は、親が誤って開かないように長押しで開く。文字サイズは端末の設定に従う。
+
+## 7. セキュリティ
+
+| 想定する脅威 | 対策 |
+|---|---|
+| 第三者が閲覧ページを開く | Cloudflare Access で、許可したメールアドレスだけにログインを限定する |
+| Access を経由しない要求 | Worker でも `Cf-Access-Jwt-Assertion` の署名、`aud`、有効期限を検証する |
+| 別サイトからの WebSocket 接続 | `Origin` ヘッダーを検証する |
+| ペアリングコードの総当たり | 有効なコードは同時に1件、期限は10分、5回失敗で失効する。レート制限も併用する |
+| 端末トークンの漏えい | 256bit の乱数とし、サーバーにはハッシュだけを保存する。閲覧ページから失効できる |
+| 通信の傍受 | WebRTC は端末間で暗号化され、TURN の事業者も内容を復号できない |
+| 詐欺への悪用 | ペアリング済みの相手とだけ接続する。サポート時に親が番号を読み上げる手順を設けない。共有中は相手の名前を常に表示する |
+| 子のアカウントの乗っ取り | 親がアプリを開かない限り接続できない。Access のログインに使うアカウントで2要素認証を有効にする |
+| ログからの情報漏えい | トークン、ペアリングコード、SDP、ICE candidate をログに出力しない |
+
+### 子のログイン方法
+
+Cloudflare Access を使用する。毎回、親の端末に表示した番号を入力する方式は、親の操作が増えることと、番号を聞き出した第三者も接続できることから採用しない。
+
+- ログイン方法は、Cloudflare アカウントでのログインか、メールの One-time PIN を使用する。
+- セッションの有効期間は最長の1か月とする。
+- Zero Trust の初期設定では、無料プランでも支払い情報の登録が必要になる。
+
+### Cloudflare Access の設定上の注意
+
+- Access は**ホスト名単位の self-hosted application** として設定する。Worker 単位の Access は WebSocket に対応しておらず、接続が 403 で拒否される。
+- `/api/device/*` は、親アプリが Access にログインできないため、Public path override で公開する。このパスは Worker 側で必ず認証する。`workers.dev` のホスト名で使用できない場合は、該当パスだけを対象とする Bypass の application を追加する。
+- 静的ファイルを配信する Worker では `ctx.access` が渡されない。JWT は `jose` で検証する。
+
+## 8. 費用
+
+個人の利用では無料枠に収まる見込みである。
+
+| サービス | 無料枠 | 想定使用量 |
+|---|---|---|
+| Realtime TURN | 1,000 GB/月(超過分は $0.05/GB) | 画面を 2 Mbps で中継して1時間あたり約 0.9 GB。すべて中継しても月に約 1,100 時間 |
+| Durable Objects | 10万リクエスト/日、13,000 GB-s/日 | WebSocket の受信は20件で1リクエスト。1回の通話で数十リクエスト以下 |
+| 静的ファイルの配信 | 無制限 | 閲覧ページ |
+
+TURN の課金対象は、TURN サーバーから TURN クライアントへの送信だけである。
+
+## 9. リポジトリの構成
+
+```
+/                     Gradle のルート(settings.gradle.kts)
+├── app/              Android アプリ
+├── worker/           Worker と Durable Object(wrangler.jsonc)
+├── web/              閲覧ページ
+├── protocol/         メッセージの定義と、Kotlin・TypeScript 共通のテストデータ
+└── docs/             設計書、設定手順、実機の確認表
+```
+
+- Gradle のプロジェクトをルートに置く。開発環境のセットアップスクリプトは、リポジトリ直下に `settings.gradle.kts` がある場合だけ `local.properties` を生成する。
+- 依存ライブラリの取得元には、Google が提供する Maven Central のミラー(`https://maven-central.storage-download.googleapis.com/maven2/`)を先に指定する。クラウドの開発環境では、Maven Central 本体がアクセス制限(429)を返すことがある。
+
+## 10. デプロイと配布
+
+| 対象 | 方法 |
+|---|---|
+| Worker と閲覧ページ | Workers Builds で GitHub と連携し、`main` への push でデプロイする。API トークンを開発環境に保存しない |
+| Android アプリ | 署名済みの APK を作成し、子が親の端末に送り、端末上でインストールする |
+
+- 署名鍵を失うと、インストール済みのアプリを更新できなくなる。リポジトリには含めず、バックアップを保管する。
+- Google の開発者確認は、2027年から対象地域が拡大される予定である。少数の端末に配布する開発者向けの限定配布アカウントで登録する。
+- 離れて暮らす親の端末を更新する方法は未決定である(第13章を参照)。
+
+## 11. テスト
+
+| 対象 | 方法 | 実行場所 |
+|---|---|---|
+| Worker | Vitest で認証、ペアリング、状態遷移、時間制限を確認 | 開発環境、CI |
+| 閲覧ページ | Playwright と疑似カメラ・疑似マイクで、親役のテストページと接続 | 開発環境、CI |
+| Android のロジック | JVM 上の単体テスト | 開発環境、CI |
+| プロトコル | 共通のテストデータを Kotlin と TypeScript の両方で検証 | 開発環境、CI |
+| 音声、画面共有、権限 | 実機で確認表に沿って確認 | 実機のみ |
+
+クラウドの開発環境では KVM を使用できず、Android エミュレーターは実用的な速度で動作しない。
+
+### 実機で確認する項目
+
+1. Wi-Fi 同士、モバイル回線と Wi-Fi の組み合わせで接続できる。
+2. TURN 経由を強制した場合(`iceTransportPolicy: relay`)に接続できる。
+3. スピーカー使用時に、子の声が反響しない。
+4. 画面の回転後も共有が継続する。
+5. 通話中に端末の自動ロックの時間を過ぎても、画面が消えない。通話の終了後は自動ロックが元の設定で動作する。
+6. 電源ボタンでロックした場合の動作が、第6章の表のとおりになる。
+7. アイコンのタップで音声が接続され、「開始」のタップで画面が表示される。端末の再起動後とアプリの更新後も同じ動作になる。
+8. 電話の通話中にアプリを開いて画面だけを共有し、電話の終了後にアプリの音声通話へ切り替わる。
+9. 通話中に Wi-Fi を切断しても、モバイル回線で復帰する。
+10. 通話中に電話を着信した場合、子にマイク無音が通知される。
+11. AQUOS sense4 で30分間共有し、発熱と遅延が許容範囲に収まる。
+12. (任意)PC での設定後に、確認画面が省略される。
+
+## 12. 第1段階の実装順序
+
+| 順序 | 作業 | 完了条件 |
+|---|---|---|
+| 1 | プロトコルの定義、Worker と Durable Object | 単体テストが成功する |
+| 2 | 閲覧ページ | 親役のテストページと音声・映像を送受信できる |
+| 3 | Android アプリの音声通話とペアリング | 実機とブラウザで通話できる |
+| 4 | Android アプリの画面共有と、初期設定の案内画面 | アイコンと「開始」の2タップで、実機の画面をブラウザに表示できる |
+| 5 | 自動ロックの防止、時間制限、再接続 | 実機の確認項目がすべて成功する |
+
+### 利用者(リポジトリの所有者)が行う設定
+
+1. Cloudflare のダッシュボードで TURN key を作成し、Worker の secret に登録する。
+2. Zero Trust を有効にし、Access の application と Public path override を設定する。
+3. Workers Builds で GitHub リポジトリを連携する。
+4. Android の署名鍵を作成し、保管する。
+
+具体的な手順は、作業順序2の完了時に `docs/setup.md` として作成する。
+
+## 13. 未決定事項
+
+| 項目 | 推奨案 | 決定の期限 |
+|---|---|---|
+| Android のパッケージ名 | 配布後に変更できないため、所有者が指定する | 作業順序3の開始前 |
+| 親の端末の遠隔更新 | 第1段階は手動。その後、Google Play の内部テスト配布を検討する | 第2段階の開始前 |
+| 一番新しい端末の機種と OS | Android 15 以降なら、第6章の動作の違いを両方の端末で確認する | 作業順序4の開始前 |
+
+## 14. 根拠と未確認の事項
+
+### 参照した資料
+
+- [Android: Media projection](https://developer.android.com/media/grow/media-projection)
+- [Android 14 の動作変更](https://developer.android.com/about/versions/14/behavior-changes-14)
+- [Android 15 の動作変更](https://developer.android.com/about/versions/15/behavior-changes-all)
+- [Android: Local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
+- [Android: フォアグラウンドサービスの型](https://developer.android.com/develop/background-work/services/fgs/service-types)
+- [Android: マイク入力の共有](https://developer.android.com/media/platform/sharing-audio-input)
+- [Android: 画面を点灯したままにする](https://developer.android.com/develop/background-work/background-tasks/awake/screen-on)
+- [Android: PowerManager](https://developer.android.com/reference/android/os/PowerManager)
+- [Android: 使用していないアプリの制限](https://developer.android.com/topic/performance/app-hibernation)
+- [`PROJECT_MEDIA` の使用例(TeamViewer Community)](https://community.teamviewer.com/English/discussion/105147/have-to-allow-each-time-with-host-app)
+- [Android: 開発者確認の FAQ](https://developer.android.com/developer-verification/guides/faq)
+- [Android 15 の制限付き設定(Android Authority)](https://androidauthority.com/android-15-restricted-settings-sideloading-3481098)
+- [Cloudflare: TURN の FAQ](https://developers.cloudflare.com/realtime/turn/faq/)
+- [Cloudflare: TURN の認証情報](https://developers.cloudflare.com/realtime/turn/generate-credentials/)
+- [Cloudflare: Durable Objects の料金](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+- [Cloudflare: Durable Objects の WebSocket](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+- [Cloudflare: Workers の Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
+- [Cloudflare: Access のセッション管理](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
+- [Cloudflare: 特定のパスの公開](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+- [ドコモ: AQUOS sense4 SH-41A のアップデート情報](https://www.docomo.ne.jp/support/product_update/sh41a/index.html)
+
+### 未確認の事項
+
+- AQUOS sense4 の SIM フリー版(SH-M15)が Android 12 に更新できるか。
+- `PROJECT_MEDIA` の許可で確認画面が省略されるか。再起動後と更新後も維持されるか。
+- `workers.dev` のホスト名で Public path override を使用できるか。
+- サービスが表示するウィンドウで `FLAG_KEEP_SCREEN_ON` が機能するか。
+- 映像の設定値が、AQUOS sense4 の性能と発熱に対して適切か。
+- Worker の無料プランの CPU 時間(1リクエスト 10 ms)に、JWT の検証が収まるか。
+- Cloudflare Access の無料プランの人数上限。家族での利用なら問題にならない見込みである。
