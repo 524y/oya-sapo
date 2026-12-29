@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>oya-sapo</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main id="home" class="home">
+      <header class="brand">
+        <img src="/icon.svg" alt="" width="28" height="28" />
+        <h1>oya-sapo</h1>
+      </header>
+
+      <p id="login-required" class="message warning" role="alert" hidden>
+        ログインの有効期限が切れました。
+        <button type="button" id="reload">再読み込みしてログインする</button>
+      </p>
+      <p id="notice" class="message" role="status" hidden></p>
+
+      <section id="ready" class="card" aria-labelledby="ready-title">
+        <h2 id="ready-title">サポートを始める</h2>
+        <p>「待機する」を押してから、電話などで、相手に端末のアプリを開いてもらってください。</p>
+        <form id="standby-form">
+          <label for="display-name">相手の端末に表示する名前</label>
+          <input id="display-name" maxlength="40" autocomplete="name" placeholder="例: 太郎" required />
+          <button type="submit" id="start-standby" class="primary large">待機する</button>
+        </form>
+        <p class="hint">ブラウザがマイクの使用を確認した場合は、許可してください。</p>
+      </section>
+
+      <section id="standby" class="card standby" aria-labelledby="standby-title" hidden>
+        <h2 id="standby-title"><span class="pulse" aria-hidden="true"></span><span id="standby-status">待機中</span></h2>
+        <p>相手がアプリを開くと、自動で通話が始まります。このページを開いたままお待ちください。</p>
+        <button type="button" id="stop-standby" class="large">待機を解除する</button>
+      </section>
+
+      <section class="card" aria-labelledby="devices-title">
+        <div class="card-head">
+          <h2 id="devices-title">登録済みの端末</h2>
+          <button type="button" id="add-device">端末を追加</button>
+        </div>
+        <ul id="devices" class="devices"></ul>
+        <p id="devices-status" class="hint">読み込んでいます。</p>
+      </section>
+    </main>
+
+    <main id="call" class="call" hidden>
+      <header class="call-head">
+        <div>
+          <h1 id="peer-name"></h1>
+          <p id="call-status" role="status"></p>
+        </div>
+        <time id="duration" aria-label="通話時間"></time>
+      </header>
+      <ul id="warnings" class="warnings" role="alert"></ul>
+      <div class="stage">
+        <video id="screen" autoplay muted playsinline aria-label="相手の端末の画面"></video>
+        <div id="screen-off" class="screen-off">
+          <p id="screen-status"></p>
+          <button type="button" id="request-screen">画面共有の再開を依頼する</button>
+        </div>
+      </div>
+      <footer class="controls">
+        <button type="button" id="mute" aria-pressed="false">マイクをミュート</button>
+        <label class="volume">
+          <span>相手の端末の音量 <output id="volume-value"></output></span>
+          <input type="range" id="volume" min="0" max="100" step="5" value="70" />
+        </label>
+        <button type="button" id="end" class="danger">終了</button>
+      </footer>
+    </main>
+    <audio id="voice" autoplay></audio>
+
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">通話を続けますか</h2>
+      <p>応答がない場合は、<strong id="confirm-remaining"></strong>秒後に通話と画面共有を終了します。</p>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-end">終了する</button>
+        <button type="button" id="confirm-continue" class="primary">続ける</button>
+      </div>
+    </dialog>
+
+    <dialog id="pairing-dialog" aria-labelledby="pairing-title">
+      <h2 id="pairing-title">端末を追加</h2>
+      <div id="pairing-waiting">
+        <p>追加する端末でアプリを開き、次のペアリングコードと端末名を入力してください。</p>
+        <p id="pairing-code" class="code"></p>
+        <p id="pairing-status" class="hint" role="status"></p>
+      </div>
+      <p id="pairing-done" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="pairing-renew" hidden>新しいコードを発行する</button>
+        <button type="button" id="pairing-close" class="primary">閉じる</button>
+      </div>
+    </dialog>
+
+    <dialog id="rename-dialog" aria-labelledby="rename-title">
+      <form id="rename-form" method="dialog">
+        <h2 id="rename-title">端末名の変更</h2>
+        <label for="rename-input">端末名</label>
+        <input id="rename-input" maxlength="40" required />
+        <div class="dialog-actions">
+          <button type="button" data-close>キャンセル</button>
+          <button type="submit" class="primary">変更する</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="revoke-dialog" aria-labelledby="revoke-title">
+      <h2 id="revoke-title">端末の登録を解除しますか</h2>
+      <p>「<span id="revoke-name"></span>」から接続できなくなります。もう一度使用するには、端末でペアリングコードの入力が必要です。</p>
+      <div class="dialog-actions">
+        <button type="button" data-close>キャンセル</button>
+        <button type="button" id="revoke-confirm" class="danger">登録を解除する</button>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,433 @@
+import type { Message } from "@oya-sapo/protocol";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import {
+  advance, callRow, connectDevice, connectViewer, external, HANAKO, hub, iceServersFor, pairDevice, settle,
+  startCall, viewerRequest,
+} from "./helpers.ts";
+
+const SEC = 1000;
+const MIN = 60 * SEC;
+const standby = (displayName = "太郎"): Message => ({ type: "viewer.standby", active: true, displayName });
+
+describe("待機と通話の開始", () => {
+  it("子が待機中に親がアプリを開くと、通話が始まる", async () => {
+    const { token } = await pairDevice("母のスマホ");
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    await settle();
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toEqual({
+      type: "viewer.presence", standby: true, displayName: "太郎", busy: false,
+    });
+    device.send({ type: "call.start" });
+
+    const forDevice = await device.next("call.started");
+    const forViewer = await viewer.next("call.started");
+    expect(forDevice.peerName).toBe("太郎");
+    expect(forViewer.peerName).toBe("母のスマホ");
+    expect(forViewer.callId).toBe(forDevice.callId);
+    expect(await callRow(forDevice.callId)).toMatchObject({ state: "connecting" });
+  });
+
+  it("親が先にアプリを開いた場合は、子が待機を始めた時点で通知する", async () => {
+    const { token } = await pairDevice();
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+    device.send({ type: "call.start" });
+    expect(await device.next("error")).toMatchObject({ code: "viewer_unavailable" });
+
+    const viewer = await connectViewer();
+    await device.expectNone("viewer.presence");
+    viewer.send(standby());
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true });
+    device.send({ type: "call.start" });
+    await device.next("call.started");
+  });
+
+  it("待機の解除と、閲覧ページを閉じた場合に、待機していないことを通知する", async () => {
+    const { token } = await pairDevice();
+    const device = await connectDevice(token);
+    await device.next("viewer.presence");
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true });
+    viewer.send({ type: "viewer.standby", active: false });
+    // 解除後も「○○さんの準備を待っています」と表示できるように、名前は残す。
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false, displayName: "太郎" });
+    viewer.send(standby());
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true });
+    viewer.close();
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false, displayName: "太郎" });
+  });
+
+  it("死活確認の応答が途絶えた子を、待機中として扱わない", async () => {
+    const { token } = await pairDevice();
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    await settle();
+    await advance(3 * MIN);
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+  });
+
+  it("同じ子が別のページで待機すると、前のページの待機を解除する", async () => {
+    const first = await connectViewer();
+    first.send(standby());
+    await settle();
+    const other = await connectViewer(HANAKO);
+    other.send(standby("花子"));
+    await settle();
+    const second = await connectViewer();
+    second.send(standby());
+    await vi.waitFor(() => expect(first.closeCode).toBe(4001));
+    expect(other.closeCode).toBeNull();
+  });
+
+  it("通話中に同じ子が別のページで待機しても、終了後に自動で再び接続しない", async () => {
+    const { device, viewer, callId } = await startCall();
+    const second = await connectViewer();
+    second.send(standby());
+    await settle();
+    await device.expectNone("call.ended");
+    viewer.send({ type: "call.end", callId });
+    await device.next("call.ended");
+    await vi.waitFor(() => expect(second.closeCode).toBe(4001));
+    await settle();
+    expect(device.received.at(-1)).toMatchObject({ type: "viewer.presence", standby: false });
+  });
+
+  it("重複した call.start では、通話を1件だけ開始する", async () => {
+    const { device } = await startCall();
+    device.send({ type: "call.start" });
+    await device.expectNone("call.started");
+    await device.expectNone("call.ended");
+  });
+
+  it("別の端末には、サポート中であることを通知する", async () => {
+    const { viewer, callId } = await startCall();
+    const { token } = await pairDevice("父のタブレット");
+    const other = await connectDevice(token);
+    expect(await other.next("viewer.presence")).toMatchObject({ busy: true, displayName: "太郎" });
+    other.send({ type: "call.start" });
+    expect(await other.next("error")).toMatchObject({ code: "busy" });
+    viewer.send({ type: "call.end", callId });
+    expect(await other.next("viewer.presence")).toMatchObject({ busy: false, standby: false });
+  });
+});
+
+describe("TURN の認証情報", () => {
+  it("親用と子用に1回ずつ、有効期間4時間で取得する", async () => {
+    const { token } = await pairDevice();
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    await settle();
+    const device = await connectDevice(token);
+    device.send({ type: "call.start" });
+    const servers = [
+      (await device.next("call.started")).iceServers, (await viewer.next("call.started")).iceServers,
+    ];
+    expect(servers).toEqual([iceServersFor(1), iceServersFor(2)]);
+    expect(external.turnRequests).toEqual(Array(2).fill({
+      url: "https://rtc.live.cloudflare.com/v1/turn/keys/test-turn-key/credentials/generate-ice-servers",
+      authorization: "Bearer test-turn-api-token",
+      body: { ttl: 14_400 },
+    }));
+    expect(JSON.stringify([device.received, viewer.received])).not.toContain("test-turn-api-token");
+  });
+
+  it("取得できない場合は STUN だけで通話を開始し、子に通知する", async () => {
+    external.turnStatus = 500;
+    const { device, viewer } = await startCall({ connected: false });
+    const started = device.received.find((m) => m.type === "call.started");
+    expect(started).toMatchObject({ iceServers: [{ urls: ["stun:stun.cloudflare.com:3478"] }] });
+    expect(await viewer.next("error")).toMatchObject({ code: "turn_unavailable" });
+    await device.expectNone("error");
+  });
+
+  it("取得中に子がいなくなった場合に、終了した通話の開始を通知しない", async () => {
+    const { token } = await pairDevice();
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    await settle();
+    const device = await connectDevice(token);
+    let release = () => {};
+    external.onTurn = () => new Promise((resolve) => { release = resolve; });
+    device.send({ type: "call.start" });
+    await vi.waitFor(() => expect(external.turnRequests).toHaveLength(2));
+    const id = await runInDurableObject(hub(), (_, state) =>
+      state.storage.sql.exec<{ id: string }>("SELECT id FROM calls").one().id);
+    device.send({ type: "call.end", callId: id });
+    await device.next("call.ended");
+    release();
+    await device.expectNone("call.started");
+    await viewer.expectNone("call.started");
+  });
+});
+
+describe("中継", () => {
+  it("SDP と ICE candidate を相手だけに転送する", async () => {
+    const { device, viewer, callId } = await startCall({ connected: false });
+    const bystander = await connectViewer(HANAKO);
+    device.send({ type: "rtc.offer", callId, sdp: "offer-sdp" });
+    expect(await viewer.next("rtc.offer")).toEqual({ type: "rtc.offer", callId, sdp: "offer-sdp" });
+    viewer.send({ type: "rtc.answer", callId, sdp: "answer-sdp" });
+    expect(await device.next("rtc.answer")).toEqual({ type: "rtc.answer", callId, sdp: "answer-sdp" });
+    const candidate = { candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0 };
+    device.send({ type: "rtc.ice", callId, candidate });
+    expect(await viewer.next("rtc.ice")).toMatchObject({ candidate });
+    viewer.send({ type: "rtc.ice", callId, candidate: null });
+    expect(await device.next("rtc.ice")).toMatchObject({ candidate: null });
+    expect(bystander.received).toEqual([]);
+  });
+
+  it("画面、音声、音量のメッセージを転送する", async () => {
+    const { device, viewer, callId } = await startCall();
+    viewer.send({ type: "screen.request", callId });
+    await device.next("screen.request");
+    device.send({ type: "screen.state", callId, state: "sharing", reason: null });
+    expect(await viewer.next("screen.state")).toMatchObject({ state: "sharing" });
+    viewer.send({ type: "audio.volume", callId, volume: 80 });
+    expect(await device.next("audio.volume")).toMatchObject({ volume: 80 });
+    device.send({ type: "audio.state", callId, muted: false, micSilenced: true, inPhoneCall: true, volume: 80 });
+    expect(await viewer.next("audio.state")).toMatchObject({ micSilenced: true, volume: 80 });
+  });
+
+  it("画面共有の停止は、通話の状態に影響しない", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.send({ type: "screen.state", callId, state: "off", reason: "screen_locked" });
+    await viewer.next("screen.state");
+    expect(await callRow(callId)).toMatchObject({ state: "active" });
+  });
+
+  it("通話に参加していない接続からのメッセージを拒否する", async () => {
+    const { device, viewer, callId } = await startCall();
+    const other = await connectViewer(HANAKO);
+    other.send({ type: "call.end", callId });
+    expect(await other.next("error")).toMatchObject({ code: "not_in_call" });
+    other.send({ type: "call.resume", callId });
+    expect(await other.next("call.ended")).toMatchObject({ reason: "not_found" });
+    other.send({ type: "audio.volume", callId, volume: 0 });
+    await device.expectNone("audio.volume");
+    await viewer.expectNone("call.ended");
+  });
+
+  it("形式が誤っているメッセージはエラーを返し、転送しない", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.sendRaw("{");
+    expect(await device.next("error")).toEqual({ type: "error", code: "bad_message" });
+    device.sendRaw(JSON.stringify({ v: 2, type: "call.end", callId }));
+    expect(await device.next("error")).toEqual({ type: "error", code: "unsupported_version" });
+    device.send({ type: "call.continue", callId });
+    expect(await device.next("error")).toEqual({ type: "error", code: "bad_message" });
+    await viewer.expectNone("call.ended");
+  });
+});
+
+describe("状態遷移と終了", () => {
+  it("ICE の報告に応じて状態を保存する", async () => {
+    const { device, callId } = await startCall();
+    expect(await callRow(callId)).toMatchObject({ state: "active" });
+    device.send({ type: "call.state", callId, state: "disconnected" });
+    await settle();
+    expect(await callRow(callId)).toMatchObject({ state: "reconnecting" });
+    device.send({ type: "call.state", callId, state: "connected" });
+    await settle();
+    expect(await callRow(callId)).toMatchObject({ state: "active" });
+  });
+
+  it("子が終了すると、両者に通知して待機を解除する", async () => {
+    const { device, viewer, callId } = await startCall();
+    viewer.send({ type: "call.end", callId });
+    for (const socket of [device, viewer]) {
+      expect(await socket.next("call.ended")).toEqual({ type: "call.ended", callId, reason: "ended_by_viewer" });
+    }
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false, busy: false });
+    expect(await callRow(callId)).toMatchObject({ state: "ended", end_reason: "ended_by_viewer" });
+    device.send({ type: "call.start" });
+    expect(await device.next("error")).toMatchObject({ code: "viewer_unavailable" });
+  });
+
+  it("親が終了した場合も、待機を解除する", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.send({ type: "call.end", callId });
+    expect(await viewer.next("call.ended")).toMatchObject({ reason: "ended_by_device" });
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+  });
+
+  it("終了済みの通話へのメッセージには、終了の理由を返す", async () => {
+    const { device, viewer, callId } = await startCall();
+    viewer.send({ type: "call.end", callId });
+    await device.next("call.ended");
+    device.send({ type: "call.state", callId, state: "disconnected" });
+    expect(await device.next("call.ended")).toMatchObject({ reason: "ended_by_viewer" });
+  });
+
+  it("通話中の端末を失効させると、通話を終了する", async () => {
+    const { device, viewer, deviceId } = await startCall();
+    await viewerRequest(`/api/viewer/devices/${deviceId}`, { method: "DELETE" });
+    expect(await viewer.next("call.ended")).toMatchObject({ reason: "device_revoked" });
+    await vi.waitFor(() => expect(device.closeCode).toBe(4403));
+  });
+});
+
+describe("時間制限(Alarm)", () => {
+  it("30秒以内に接続できない場合は終了する", async () => {
+    const { device, viewer } = await startCall({ connected: false });
+    await advance(29 * SEC);
+    await device.expectNone("call.ended");
+    await advance(2 * SEC);
+    expect(await device.next("call.ended")).toMatchObject({ reason: "connect_timeout" });
+    expect(await viewer.next("call.ended")).toMatchObject({ reason: "connect_timeout" });
+  });
+
+  it("ICE の切断から60秒で終了する", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.send({ type: "call.state", callId, state: "disconnected" });
+    await settle();
+    await advance(58 * SEC);
+    await viewer.expectNone("call.ended");
+    await advance(3 * SEC);
+    expect(await viewer.next("call.ended")).toMatchObject({ reason: "connection_lost" });
+  });
+
+  it("60秒以内に復帰した場合は継続する", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.send({ type: "call.state", callId, state: "disconnected" });
+    await settle();
+    await advance(50 * SEC);
+    device.send({ type: "call.state", callId, state: "connected" });
+    await settle();
+    await advance(5 * MIN);
+    await viewer.expectNone("call.ended");
+  });
+
+  it("60分後に子だけに継続を確認し、応答がなければ1分後に終了する", async () => {
+    const { device, viewer, callId } = await startCall();
+    await advance(60 * MIN);
+    expect(await viewer.next("call.confirm")).toEqual({ type: "call.confirm", callId, timeoutSeconds: 60 });
+    await device.expectNone("call.confirm");
+    await advance(MIN);
+    expect(await device.next("call.ended")).toMatchObject({ reason: "confirm_timeout" });
+  });
+
+  it("応答すると継続し、60分後に再び確認する。3時間で終了する", async () => {
+    const { device, viewer, callId } = await startCall();
+    for (let i = 0; i < 2; i++) {
+      await advance(60 * MIN);
+      await viewer.next("call.confirm");
+      viewer.send({ type: "call.continue", callId });
+      await settle();
+    }
+    await advance(59 * MIN);
+    await device.expectNone("call.ended");
+    await advance(2 * MIN);
+    expect(await device.next("call.ended")).toMatchObject({ reason: "max_duration" });
+    await viewer.expectNone("call.confirm");
+  });
+
+  it("通話の終了後は Alarm を残さない", async () => {
+    const { device, viewer, callId } = await startCall();
+    viewer.send({ type: "call.end", callId });
+    await device.next("call.ended");
+    expect(await runInDurableObject(hub(), (_, state) => state.storage.getAlarm())).toBeNull();
+  });
+});
+
+describe("WebSocket の再接続", () => {
+  it("子の WebSocket が切断されても通話を継続し、callId で復帰する", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.send({ type: "screen.state", callId, state: "sharing", reason: null });
+    await viewer.next("screen.state");
+    viewer.close();
+    await device.expectNone("call.ended");
+    // 切断中の状態の変化を、復帰時に再送する。
+    device.send({ type: "screen.state", callId, state: "off", reason: "denied" });
+    await settle();
+
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect(await resumed.next("screen.state")).toMatchObject({ state: "off", reason: "denied" });
+    resumed.send({ type: "audio.volume", callId, volume: 50 });
+    expect(await device.next("audio.volume")).toMatchObject({ volume: 50 });
+    resumed.send({ type: "call.end", callId });
+    expect(await device.next("call.ended")).toMatchObject({ reason: "ended_by_viewer" });
+  });
+
+  it("親は同じ端末トークンで復帰し、古い接続を閉じる", async () => {
+    const { device, viewer, callId, token } = await startCall();
+    const resumed = await connectDevice(token);
+    await vi.waitFor(() => expect(device.closeCode).toBe(4001));
+    resumed.send({ type: "call.resume", callId });
+    await settle();
+    resumed.send({ type: "rtc.offer", callId, sdp: "restart" });
+    expect(await viewer.next("rtc.offer")).toMatchObject({ sdp: "restart" });
+    await viewer.expectNone("call.ended");
+  });
+
+  it("両者が60秒以上切断した場合は終了し、復帰の要求に理由を返す", async () => {
+    const { device, viewer, callId } = await startCall();
+    device.close();
+    viewer.close();
+    await settle();
+    await advance(61 * SEC);
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect(await resumed.next("call.ended")).toMatchObject({ reason: "connection_lost" });
+  });
+
+  it("継続の確認中に復帰した子へ、残り時間を再送する", async () => {
+    const { viewer, callId } = await startCall();
+    viewer.close();
+    await settle();
+    await advance(60 * MIN + 20 * SEC);
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect((await resumed.next("call.confirm")).timeoutSeconds).toBeLessThanOrEqual(40);
+  });
+
+  it("親がアプリを開き直すと、子の操作なしで新しい通話を開始する", async () => {
+    const { viewer, callId, token } = await startCall();
+    const reopened = await connectDevice(token);
+    expect(await reopened.next("viewer.presence")).toMatchObject({ standby: true, busy: false });
+    reopened.send({ type: "call.start" });
+    expect(await viewer.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    const { callId: newId } = await reopened.next("call.started");
+    expect((await viewer.next("call.started")).callId).toBe(newId);
+    expect(newId).not.toBe(callId);
+  });
+
+  it("子が閲覧ページを再読み込みして待機すると、親の操作なしで新しい通話を開始できる", async () => {
+    const { device, viewer, callId } = await startCall();
+    viewer.close();
+    await device.next("viewer.presence");
+    const reloaded = await connectViewer();
+    reloaded.send(standby());
+    expect(await device.next("call.ended")).toMatchObject({ callId, reason: "viewer_restarted" });
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true, busy: false });
+    device.send({ type: "call.start" });
+    expect((await reloaded.next("call.started")).callId).not.toBe(callId);
+  });
+});
+
+describe("Durable Object の休止", () => {
+  it("休止から復帰しても、待機と通話の状態を維持する", async () => {
+    const { device, viewer, callId } = await startCall();
+    await evictDurableObject(hub());
+    viewer.send({ type: "screen.request", callId });
+    await device.next("screen.request");
+    expect(await callRow(callId)).toMatchObject({ state: "active" });
+    await evictDurableObject(hub());
+    await advance(60 * MIN);
+    await viewer.next("call.confirm");
+  });
+
+  it("ping には、保存した状態を変更せずに pong を返す", async () => {
+    const viewer = await connectViewer();
+    const pongs: unknown[] = [];
+    const raw = (viewer as unknown as { ws: WebSocket }).ws;
+    raw.addEventListener("message", ({ data }) => { pongs.push(data); }, { once: true });
+    viewer.sendRaw("ping");
+    await vi.waitFor(() => expect(pongs).toEqual(["pong"]));
+  });
+});

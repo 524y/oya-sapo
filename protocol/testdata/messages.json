@@ -1,0 +1,78 @@
+{
+  "description": "プロトコルの共通テストデータ。Kotlin と TypeScript の両方で検証する。valid は解析でき、JSON へ戻すと expected(省略時は json)と一致する。invalid は解析時に code のエラーになる。author はメッセージの作成元。",
+  "valid": [
+    { "name": "待機の開始", "author": "viewer", "json": { "v": 1, "type": "viewer.standby", "active": true, "displayName": "太郎" } },
+    { "name": "待機の解除", "author": "viewer", "json": { "v": 1, "type": "viewer.standby", "active": false } },
+    { "name": "子が待機中", "author": "server", "json": { "v": 1, "type": "viewer.presence", "standby": true, "displayName": "太郎", "busy": false } },
+    { "name": "一度も待機していない", "author": "server", "json": { "v": 1, "type": "viewer.presence", "standby": false, "displayName": null, "busy": false } },
+    { "name": "別の端末がサポート中", "author": "server", "json": { "v": 1, "type": "viewer.presence", "standby": true, "displayName": "太郎", "busy": true } },
+    { "name": "通話の開始要求", "author": "device", "json": { "v": 1, "type": "call.start" } },
+    {
+      "name": "通話の成立",
+      "author": "server",
+      "json": {
+        "v": 1,
+        "type": "call.started",
+        "callId": "c-1",
+        "iceServers": [
+          { "urls": ["stun:stun.example.com:3478"] },
+          { "urls": ["turn:turn.example.com:3478?transport=udp"], "username": "user", "credential": "example" }
+        ],
+        "peerName": "母のスマホ"
+      }
+    },
+    { "name": "ICE サーバーなしの通話の成立", "author": "server", "json": { "v": 1, "type": "call.started", "callId": "c-1", "iceServers": [], "peerName": "太郎" } },
+    { "name": "親の ICE 接続", "author": "device", "json": { "v": 1, "type": "call.state", "callId": "c-1", "state": "connected" } },
+    { "name": "子の ICE 切断", "author": "viewer", "json": { "v": 1, "type": "call.state", "callId": "c-1", "state": "disconnected" } },
+    { "name": "継続の確認", "author": "server", "json": { "v": 1, "type": "call.confirm", "callId": "c-1", "timeoutSeconds": 60 } },
+    { "name": "継続の応答", "author": "viewer", "json": { "v": 1, "type": "call.continue", "callId": "c-1" } },
+    { "name": "親による終了", "author": "device", "json": { "v": 1, "type": "call.end", "callId": "c-1" } },
+    { "name": "子による終了", "author": "viewer", "json": { "v": 1, "type": "call.end", "callId": "c-1" } },
+    { "name": "終了の通知", "author": "server", "json": { "v": 1, "type": "call.ended", "callId": "c-1", "reason": "ended_by_viewer" } },
+    { "name": "親の復帰", "author": "device", "json": { "v": 1, "type": "call.resume", "callId": "c-1" } },
+    { "name": "子の復帰", "author": "viewer", "json": { "v": 1, "type": "call.resume", "callId": "c-1" } },
+    { "name": "offer", "author": "device", "json": { "v": 1, "type": "rtc.offer", "callId": "c-1", "sdp": "v=0\r\ns=-\r\n" } },
+    { "name": "answer", "author": "viewer", "json": { "v": 1, "type": "rtc.answer", "callId": "c-1", "sdp": "v=0\r\ns=-\r\n" } },
+    { "name": "ICE candidate", "author": "device", "json": { "v": 1, "type": "rtc.ice", "callId": "c-1", "candidate": { "candidate": "candidate:1 1 udp 1 192.0.2.1 9 typ host", "sdpMid": "0", "sdpMLineIndex": 0 } } },
+    { "name": "sdpMid がない ICE candidate", "author": "viewer", "json": { "v": 1, "type": "rtc.ice", "callId": "c-1", "candidate": { "candidate": "candidate:1 1 udp 1 192.0.2.1 9 typ host", "sdpMid": null, "sdpMLineIndex": null } } },
+    { "name": "ICE candidate の収集完了", "author": "viewer", "json": { "v": 1, "type": "rtc.ice", "callId": "c-1", "candidate": null } },
+    { "name": "画面共有の再開依頼", "author": "viewer", "json": { "v": 1, "type": "screen.request", "callId": "c-1" } },
+    { "name": "画面共有中", "author": "device", "json": { "v": 1, "type": "screen.state", "callId": "c-1", "state": "sharing", "reason": null } },
+    { "name": "画面ロックによる停止", "author": "device", "json": { "v": 1, "type": "screen.state", "callId": "c-1", "state": "off", "reason": "screen_locked" } },
+    { "name": "親の音声の状態", "author": "device", "json": { "v": 1, "type": "audio.state", "callId": "c-1", "muted": false, "micSilenced": true, "inPhoneCall": true, "volume": 70 } },
+    { "name": "子の音声の状態", "author": "viewer", "json": { "v": 1, "type": "audio.state", "callId": "c-1", "muted": true, "micSilenced": false, "inPhoneCall": false } },
+    { "name": "音量の変更(下限)", "author": "viewer", "json": { "v": 1, "type": "audio.volume", "callId": "c-1", "volume": 0 } },
+    { "name": "音量の変更(上限)", "author": "viewer", "json": { "v": 1, "type": "audio.volume", "callId": "c-1", "volume": 100 } },
+    { "name": "通話に属さないエラー", "author": "server", "json": { "v": 1, "type": "error", "code": "busy" } },
+    { "name": "通話のエラー", "author": "server", "json": { "v": 1, "type": "error", "callId": "c-1", "code": "turn_unavailable" } },
+    {
+      "name": "未定義の項目は除去する",
+      "author": "viewer",
+      "json": { "v": 1, "type": "call.end", "callId": "c-1", "future": "value" },
+      "expected": { "v": 1, "type": "call.end", "callId": "c-1" }
+    }
+  ],
+  "invalid": [
+    { "name": "JSON ではない", "author": "device", "raw": "{", "code": "bad_message" },
+    { "name": "配列", "author": "device", "raw": "[]", "code": "bad_message" },
+    { "name": "null", "author": "device", "raw": "null", "code": "bad_message" },
+    { "name": "版がない", "author": "device", "json": { "type": "call.start" }, "code": "unsupported_version" },
+    { "name": "対応していない版", "author": "device", "json": { "v": 2, "type": "call.start" }, "code": "unsupported_version" },
+    { "name": "未定義の type", "author": "device", "json": { "v": 1, "type": "remote.tap" }, "code": "bad_message" },
+    { "name": "オブジェクトの組み込みプロパティ名の type", "author": "device", "json": { "v": 1, "type": "toString" }, "code": "bad_message" },
+    { "name": "callId がない", "author": "viewer", "json": { "v": 1, "type": "call.end" }, "code": "bad_message" },
+    { "name": "callId が空", "author": "viewer", "json": { "v": 1, "type": "call.end", "callId": "" }, "code": "bad_message" },
+    { "name": "子は通話を開始できない", "author": "viewer", "json": { "v": 1, "type": "call.start" }, "code": "bad_message" },
+    { "name": "子は offer を送信できない", "author": "viewer", "json": { "v": 1, "type": "rtc.offer", "callId": "c-1", "sdp": "v=0" }, "code": "bad_message" },
+    { "name": "親は待機を宣言できない", "author": "device", "json": { "v": 1, "type": "viewer.standby", "active": true }, "code": "bad_message" },
+    { "name": "親は継続に応答できない", "author": "device", "json": { "v": 1, "type": "call.continue", "callId": "c-1" }, "code": "bad_message" },
+    { "name": "親はサーバーの通知を送信できない", "author": "device", "json": { "v": 1, "type": "call.ended", "callId": "c-1", "reason": "ended_by_device" }, "code": "bad_message" },
+    { "name": "SDP がない", "author": "device", "json": { "v": 1, "type": "rtc.offer", "callId": "c-1" }, "code": "bad_message" },
+    { "name": "candidate の項目がない", "author": "device", "json": { "v": 1, "type": "rtc.ice", "callId": "c-1" }, "code": "bad_message" },
+    { "name": "音量が上限を超える", "author": "viewer", "json": { "v": 1, "type": "audio.volume", "callId": "c-1", "volume": 101 }, "code": "bad_message" },
+    { "name": "音量が整数ではない", "author": "viewer", "json": { "v": 1, "type": "audio.volume", "callId": "c-1", "volume": 50.5 }, "code": "bad_message" },
+    { "name": "真偽値が文字列", "author": "viewer", "json": { "v": 1, "type": "viewer.standby", "active": "true" }, "code": "bad_message" },
+    { "name": "表示名が空", "author": "viewer", "json": { "v": 1, "type": "viewer.standby", "active": true, "displayName": "" }, "code": "bad_message" },
+    { "name": "未定義の画面共有の状態", "author": "device", "json": { "v": 1, "type": "screen.state", "callId": "c-1", "state": "paused", "reason": null }, "code": "bad_message" }
+  ]
+}

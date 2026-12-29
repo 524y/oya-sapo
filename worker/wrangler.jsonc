@@ -1,0 +1,34 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // Cloudflare のダッシュボードの Worker 名と一致させる。
+  "name": "oya-sapo",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  // プレビュー URL は、ホスト名単位の Access の対象にならないため無効にする。
+  "preview_urls": false,
+  "assets": {
+    "directory": "../web/dist",
+    // 静的ファイルの認証は Cloudflare Access が行う。API は Worker でも認証する。
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "FAMILY_HUB", "class_name": "FamilyHub" }]
+  },
+  "exports": {
+    "FamilyHub": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "ratelimits": [
+    // ペアリングの試行回数の制限(接続元 IP アドレスごと)
+    { "name": "PAIR_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "observability": {
+    "logs": {
+      "enabled": true,
+      // リクエストの内容を記録しない。アプリが出力するログだけを保存する。
+      "invocation_logs": false
+    }
+  }
+  // secret(docs/setup.md を参照):
+  //   ACCESS_TEAM_DOMAIN, ACCESS_AUD, TURN_KEY_ID, TURN_KEY_API_TOKEN
+}

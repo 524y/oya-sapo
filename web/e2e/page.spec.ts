@@ -1,0 +1,57 @@
+import { expect } from "@playwright/test";
+import { openPages, pair, startStandby, test } from "./helpers.ts";
+
+test("端末名の変更と登録の解除", async ({ browser }) => {
+  const { viewer, parent, errors, close } = await openPages(browser);
+  await pair(viewer, parent, "変更前の名前");
+  await viewer.getByRole("button", { name: "変更前の名前の名前を変更" }).click();
+  await viewer.getByLabel("端末名", { exact: true }).fill("変更後の名前");
+  await viewer.getByRole("button", { name: "変更する" }).click();
+  const item = viewer.getByRole("listitem").filter({ hasText: "変更後の名前" });
+  await expect(item).toBeVisible();
+
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expect(parent.getByRole("status")).toContainText("準備を待っています");
+  await item.getByRole("button", { name: "変更後の名前の登録を解除" }).click();
+  await viewer.getByRole("button", { name: "登録を解除する" }).click();
+  await expect(item).toBeHidden();
+  expect(errors).toEqual([]);
+  await close();
+});
+
+test("別のページで待機すると、前のページの待機を解除する", async ({ context }) => {
+  const [first, second] = [await context.newPage(), await context.newPage()];
+  for (const page of [first, second]) {
+    await page.goto("/");
+    await startStandby(page);
+  }
+  await expect(first.getByText("別のページで待機または通話を始めたため")).toBeVisible();
+  await expect(first.getByRole("button", { name: "待機する" })).toBeEnabled();
+  await expect(second.getByRole("heading", { name: "待機中" })).toBeVisible();
+});
+
+test("マイクが許可されない場合は、対処方法を表示する", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("", "NotAllowedError"));
+  });
+  await page.goto("/");
+  await page.getByLabel("相手の端末に表示する名前").fill("太郎");
+  await page.getByRole("button", { name: "待機する" }).click();
+  await expect(page.getByText("マイクが許可されていません")).toBeVisible();
+  await expect(page.getByRole("button", { name: "待機する" })).toBeEnabled();
+});
+
+test("ログインの有効期限が切れた場合は、再読み込みを案内する", async ({ page }) => {
+  // Access は、セッションが切れた要求をログイン画面へリダイレクトする。
+  await page.route("**/api/viewer/devices", (route) =>
+    route.fulfill({ status: 302, headers: { Location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" } }));
+  await page.goto("/");
+  await expect(page.getByText("ログインの有効期限が切れました")).toBeVisible();
+  await expect(page.getByRole("button", { name: "再読み込みしてログインする" })).toBeVisible();
+});
+
+test("セキュリティヘッダーを付けて配信する", async ({ request }) => {
+  const headers = (await request.get("/")).headers();
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers["permissions-policy"]).toContain("microphone=(self)");
+});

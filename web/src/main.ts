@@ -1,0 +1,126 @@
+import { listDevices, LoginRequiredError } from "./api.ts";
+import { initDevices, refreshDevices } from "./devices.ts";
+import { byId, setText } from "./dom.ts";
+import { callWarnings, formatDuration, noticeLabel, screenLabel } from "./labels.ts";
+import { Session, type SessionState } from "./session.ts";
+
+const NAME_KEY = "oya-sapo.displayName";
+
+const home = byId("home");
+const callView = byId("call");
+const notice = byId("notice");
+const loginRequired = byId("login-required");
+const nameInput = byId<HTMLInputElement>("display-name");
+const startButton = byId<HTMLButtonElement>("start-standby");
+const video = byId<HTMLVideoElement>("screen");
+const voice = byId<HTMLAudioElement>("voice");
+const muteButton = byId("mute");
+const volume = byId<HTMLInputElement>("volume");
+const volumeValue = byId<HTMLOutputElement>("volume-value");
+const requestScreen = byId<HTMLButtonElement>("request-screen");
+const confirmDialog = byId<HTMLDialogElement>("confirm-dialog");
+
+const showLoginRequired = () => { loginRequired.hidden = false; };
+
+const session = new Session({
+  onChange: render,
+  onTrack: (track) => {
+    const element = track.kind === "audio" ? voice : video;
+    element.srcObject = new MediaStream([track]);
+    void element.play().catch(() => {});
+  },
+  onConnectFailed: () => {
+    listDevices().catch((error: unknown) => {
+      if (error instanceof LoginRequiredError) showLoginRequired();
+    });
+  },
+});
+
+let previousPhase: SessionState["phase"] = "idle";
+let ticker = 0;
+
+function render(state: SessionState): void {
+  const { phase, call } = state;
+  const inCall = phase === "call" || phase === "ending";
+  home.hidden = inCall;
+  callView.hidden = !inCall;
+  byId("ready").hidden = phase === "standby";
+  byId("standby").hidden = phase !== "standby";
+  startButton.disabled = phase !== "idle";
+  setText(startButton, phase === "starting" ? "マイクを準備しています" : "待機する");
+  setText(byId("standby-status"), state.online ? "待機中" : "サーバーに接続しています");
+  notice.hidden = !state.notice;
+  if (state.notice) setText(notice, noticeLabel(state.notice));
+
+  if (call) renderCall(state, call);
+  if (!call?.confirmUntil && confirmDialog.open) confirmDialog.close();
+  if (call?.confirmUntil && !confirmDialog.open) confirmDialog.showModal();
+
+  if (phase !== previousPhase) {
+    clearInterval(ticker);
+    if (phase === "call") ticker = window.setInterval(tick, 500);
+    if (!inCall) video.srcObject = voice.srcObject = null;
+    if (phase === "idle" && previousPhase !== "starting") void refreshDevices();
+    document.title =
+      phase === "standby" ? "待機中 - oya-sapo" : inCall && call ? `${call.peerName}と通話中 - oya-sapo` : "oya-sapo";
+    previousPhase = phase;
+  }
+  tick();
+}
+
+function renderCall(state: SessionState, call: NonNullable<SessionState["call"]>): void {
+  const ending = state.phase === "ending";
+  setText(byId("peer-name"), call.peerName);
+  setText(
+    byId("call-status"),
+    ending ? "終了しています" : call.connected === null ? "接続しています" : call.connected ? "通話中" : "再接続しています",
+  );
+  const warnings = ending ? [] : callWarnings(state);
+  const list = byId("warnings");
+  if ([...list.children].map((item) => item.textContent).join("\n") !== warnings.join("\n")) {
+    list.replaceChildren(...warnings.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+  }
+  byId("screen-off").hidden = call.screen.state === "sharing" && !ending;
+  setText(byId("screen-status"), screenLabel(call));
+  requestScreen.hidden =
+    ending || call.screen.state === "sharing" || call.screen.reason === "requesting" || call.connected === null;
+  muteButton.setAttribute("aria-pressed", String(state.muted));
+  setText(muteButton, state.muted ? "ミュートを解除" : "マイクをミュート");
+  if (call.volume !== null && document.activeElement !== volume) volume.value = String(call.volume);
+  setText(volumeValue, call.volume === null ? "" : `${volume.value}%`);
+  for (const id of ["mute", "volume", "end"]) byId<HTMLButtonElement>(id).disabled = ending;
+}
+
+function tick(): void {
+  const call = session.current.call;
+  if (!call) return;
+  setText(byId("duration"), formatDuration(performance.now() - call.startedAt));
+  if (call.confirmUntil) {
+    setText(byId("confirm-remaining"), String(Math.max(0, Math.ceil((call.confirmUntil - performance.now()) / 1000))));
+  }
+}
+
+nameInput.value = localStorage.getItem(NAME_KEY) ?? "";
+byId("standby-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = nameInput.value.trim();
+  if (!name) return;
+  localStorage.setItem(NAME_KEY, name);
+  void session.startStandby(name);
+});
+byId("stop-standby").addEventListener("click", () => session.stopStandby());
+byId("end").addEventListener("click", () => session.endCall());
+muteButton.addEventListener("click", () => session.setMuted(!session.current.muted));
+volume.addEventListener("input", () => setText(volumeValue, `${volume.value}%`));
+volume.addEventListener("change", () => session.setVolume(Number(volume.value)));
+requestScreen.addEventListener("click", () => session.requestScreen());
+byId("confirm-continue").addEventListener("click", () => session.continueCall());
+byId("confirm-end").addEventListener("click", () => session.endCall());
+// Esc キーで閉じると応答したと誤解するため、ボタンだけで閉じる。
+confirmDialog.addEventListener("cancel", (event) => event.preventDefault());
+byId("reload").addEventListener("click", () => location.reload());
+window.addEventListener("beforeunload", (event) => {
+  if (session.current.phase === "call") event.preventDefault();
+});
+
+initDevices({ onLoginRequired: showLoginRequired });

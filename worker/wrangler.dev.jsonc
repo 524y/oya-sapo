@@ -1,0 +1,20 @@
+{
+  // ローカル開発と E2E テスト専用。デプロイには使用しない。
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "oya-sapo-dev",
+  "main": "dev/index.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": false,
+  "preview_urls": false,
+  "dev": { "ip": "127.0.0.1", "port": 8787 },
+  "assets": { "directory": "../web/dist-dev", "run_worker_first": ["/api/*"] },
+  "durable_objects": {
+    "bindings": [{ "name": "FAMILY_HUB", "class_name": "FamilyHub" }]
+  },
+  "exports": {
+    "FamilyHub": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "ratelimits": [
+    { "name": "PAIR_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 1000, "period": 60 } }
+  ]
+}
