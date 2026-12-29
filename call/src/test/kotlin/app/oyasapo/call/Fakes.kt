@@ -157,15 +157,19 @@ class FakeRtc(val iceServers: List<IceServer>, private val listener: RtcConnecti
 }
 
 class FakeAudio : CallAudio {
-    private var onVolumeChange: (() -> Unit)? = null
-    val active: Boolean get() = onVolumeChange != null
+    private var onChange: (() -> Unit)? = null
+    val active: Boolean get() = onChange != null
 
     override var volume = 70
         private set
+    override var inPhoneCall = false
+        private set
+    override var micSilenced = false
+        private set
 
-    override fun start(onVolumeChange: () -> Unit) {
+    override fun start(onChange: () -> Unit) {
         check(!active) { "音声が二重に開始されました" }
-        this.onVolumeChange = onVolumeChange
+        this.onChange = onChange
     }
 
     override fun setVolume(percent: Int) {
@@ -174,12 +178,20 @@ class FakeAudio : CallAudio {
 
     override fun stop() {
         check(active) { "開始していない音声を停止しました" }
-        onVolumeChange = null
+        onChange = null
     }
 
     fun pressVolumeKey(percent: Int) {
         volume = percent
-        onVolumeChange?.invoke()
+        onChange?.invoke()
+    }
+
+    /** 電話の通話の開始または終了。OS は、電話の通話中にアプリのマイク入力を無音にする。 */
+    fun setPhoneCall(active: Boolean) {
+        inPhoneCall = active
+        onChange?.invoke()
+        micSilenced = active
+        onChange?.invoke()
     }
 }
 

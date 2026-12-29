@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRecorder
+import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -18,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.AudioDeviceInfoBuilder
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 /** AudioManager に対する操作を確認する。実際の音量と出力先は、実機で確認する。 */
@@ -26,7 +29,8 @@ import java.time.Duration
 class AndroidCallAudioTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val manager = context.getSystemService(AudioManager::class.java)
-    private val audio = AndroidCallAudio(context)
+    private var muted = false
+    private val audio = AndroidCallAudio(context) { muted = it }
     private var changes = 0
 
     private var level: Int
@@ -113,6 +117,143 @@ class AndroidCallAudioTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(1, level)
         assertEquals(AudioManager.MODE_NORMAL, manager.mode)
+    }
+
+    // --- 通常の電話との関係 ---
+
+    private fun idle(seconds: Long = 1) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+    /** 電話のアプリによるモードの変更 */
+    private fun changeMode(mode: Int) {
+        manager.mode = mode
+        idle()
+    }
+
+    private val speakerOn: Boolean
+        @Suppress("DEPRECATION")
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) manager.communicationDevice != null
+        else manager.isSpeakerphoneOn
+
+    private fun addSpeaker() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        shadowOf(manager).setAvailableCommunicationDevices(
+            listOf(AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()),
+        )
+    }
+
+    /** 電話の通話中に始めた場合は、電話が終了するまで、電話の音声の設定を変更しない。 */
+    @Test
+    fun switchesFromPhoneCall() {
+        addSpeaker()
+        manager.mode = AudioManager.MODE_IN_CALL
+        start()
+        assertTrue(audio.inPhoneCall)
+        assertTrue(muted)
+        audio.setVolume(100)
+        assertEquals("電話の音量を変更しない", 1, level)
+        assertEquals(AudioManager.MODE_IN_CALL, manager.mode)
+        assertFalse(speakerOn)
+        assertNull(shadowOf(manager).lastAudioFocusRequest)
+
+        changes = 0
+        changeMode(AudioManager.MODE_NORMAL)
+        idle()
+        assertFalse(audio.inPhoneCall)
+        assertFalse(muted)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, manager.mode)
+        assertTrue(speakerOn)
+        assertEquals(seventyPercent, level)
+        assertEquals("電話の終了と、調整後の音量を通知する", 2, changes)
+
+        audio.stop()
+        assertEquals(1, level)
+        assertEquals(AudioManager.MODE_NORMAL, manager.mode)
+        assertFalse(speakerOn)
+    }
+
+    @Test
+    fun returnsAfterIncomingPhoneCall() {
+        addSpeaker()
+        start()
+        audio.setVolume(50)
+        val requested = level
+        changes = 0
+        changeMode(AudioManager.MODE_RINGTONE)
+        assertFalse("着信中は、応答するまで切り替えない", audio.inPhoneCall)
+        changeMode(AudioManager.MODE_IN_CALL)
+        assertTrue(audio.inPhoneCall)
+        assertTrue(muted)
+        assertFalse("電話の音声をスピーカーから出力しない", speakerOn)
+        assertEquals(1, changes)
+
+        // Android は、電話の終了後に、アプリが設定したモードを復元する。
+        changeMode(AudioManager.MODE_IN_COMMUNICATION)
+        assertFalse(audio.inPhoneCall)
+        assertFalse(muted)
+        assertTrue(speakerOn)
+        assertEquals("子が変更した音量を維持する", requested, level)
+        audio.stop()
+        assertEquals("アプリが設定したモードを残さない", AudioManager.MODE_NORMAL, manager.mode)
+        assertEquals(1, level)
+    }
+
+    /** アプリの通話が電話より先に終了した場合は、電話の音量を変更しない。 */
+    @Test
+    fun stopsDuringPhoneCall() {
+        addSpeaker()
+        start()
+        changeMode(AudioManager.MODE_IN_CALL)
+        level = 3
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // 親が、電話の画面でスピーカーに切り替えた。
+            @Suppress("DEPRECATION")
+            manager.isSpeakerphoneOn = true
+        }
+        val speaker = speakerOn
+        audio.stop()
+        assertEquals(3, level)
+        assertEquals(speaker, speakerOn)
+        assertFalse(muted)
+
+        changes = 0
+        changeMode(AudioManager.MODE_NORMAL)
+        assertEquals("停止後は通知しない", 0, changes)
+        assertEquals(AudioManager.MODE_NORMAL, manager.mode)
+    }
+
+    @Test
+    fun reportsSilencedMicrophone() {
+        start()
+        changes = 0
+        record(MediaRecorder.AudioSource.VOICE_COMMUNICATION to false)
+        assertFalse(audio.micSilenced)
+        record(MediaRecorder.AudioSource.VOICE_COMMUNICATION to true)
+        assertTrue(audio.micSilenced)
+        assertEquals(1, changes)
+        record(MediaRecorder.AudioSource.VOICE_COMMUNICATION to false)
+        assertFalse(audio.micSilenced)
+        assertEquals(2, changes)
+        record(MediaRecorder.AudioSource.VOICE_COMMUNICATION to false, MediaRecorder.AudioSource.MIC to true)
+        assertFalse("ほかのアプリの録音は対象にしない", audio.micSilenced)
+
+        audio.stop()
+        record(MediaRecorder.AudioSource.VOICE_COMMUNICATION to true)
+        assertFalse(audio.micSilenced)
+        assertEquals(2, changes)
+    }
+
+    /** @param recordings 端末で実行中の録音の、入力元と、OS が無音にしているかどうか */
+    private fun record(vararg recordings: Pair<Int, Boolean>) {
+        val shadow = shadowOf(manager)
+        shadow.setActiveRecordingConfigurations(
+            recordings.map { (source, silenced) ->
+                shadow.createActiveRecordingConfiguration(1, source, "").also {
+                    ReflectionHelpers.setField(it, "mClientSilenced", silenced)
+                }
+            },
+            true,
+        )
+        idle(0)
     }
 
     /** Android 11 以前 */

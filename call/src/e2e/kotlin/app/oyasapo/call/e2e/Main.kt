@@ -43,13 +43,28 @@ private class ExecutorEventLoop : EventLoop {
 private class MemoryAudio : CallAudio {
     override var volume = 70
         private set
+    override var inPhoneCall = false
+        private set
+    override val micSilenced get() = inPhoneCall
+    private var onChange: (() -> Unit)? = null
 
-    override fun start(onVolumeChange: () -> Unit) = Unit
+    override fun start(onChange: () -> Unit) {
+        this.onChange = onChange
+    }
+
     override fun setVolume(percent: Int) {
         volume = percent
     }
 
-    override fun stop() = Unit
+    /** 通常の電話の通話を開始または終了する。 */
+    fun setPhoneCall(active: Boolean) {
+        inPhoneCall = active
+        onChange?.invoke()
+    }
+
+    override fun stop() {
+        onChange = null
+    }
 }
 
 private fun output(type: String, body: JsonObjectBuilder.() -> Unit = {}) = println(
@@ -119,6 +134,7 @@ fun main(args: Array<String>) {
                 "stop_screen" -> screen.stopByUser()
                 "lock" -> screen.lock()
                 "unlock" -> screen.unlock()
+                "phone_call" -> audio.setPhoneCall(command[1] == "start")
                 "missing" -> {
                     missing = command.drop(1).map { MissingItem.valueOf(it.uppercase()) }.toSet()
                     session?.setMissing(missing)

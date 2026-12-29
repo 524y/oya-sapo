@@ -27,10 +27,20 @@ import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import app.oyasapo.call.protocol.IceCandidate as Candidate
 
+/** 端末の音声と画面を送受信する WebRTC。テストでは、ネイティブライブラリを使用しない実装に置き換える。 */
+interface DeviceRtcFactory : RtcConnection.Factory {
+    /** 端末の画面の取得を開始する。戻り値を閉じると停止する。 */
+    fun captureScreen(projection: MediaProjection): AutoCloseable
+
+    /** 子の音声の出力を停止または再開する。 */
+    fun muteOutput(muted: Boolean)
+}
+
 /** stream-webrtc-android による WebRTC の接続を作成する。 */
-class AndroidRtcFactory(private val context: Context) : RtcConnection.Factory {
+class AndroidRtcFactory(private val context: Context) : DeviceRtcFactory {
     private val factory: PeerConnectionFactory
     private val eglContext: EglBase.Context
+    private val audioDevice: JavaAudioDeviceModule
 
     init {
         val options = PeerConnectionFactory.InitializationOptions.builder(context)
@@ -38,9 +48,10 @@ class AndroidRtcFactory(private val context: Context) : RtcConnection.Factory {
         if (!BuildConfig.DEBUG) options.setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)
         PeerConnectionFactory.initialize(options.createInitializationOptions())
         eglContext = EglBase.create().eglBaseContext
+        // 端末がハードウェアのエコー除去とノイズ抑制に対応している場合は、それを使用する(既定の動作)。
+        audioDevice = JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
         factory = PeerConnectionFactory.builder()
-            // 端末がハードウェアのエコー除去とノイズ抑制に対応している場合は、それを使用する(既定の動作)。
-            .setAudioDeviceModule(JavaAudioDeviceModule.builder(context).createAudioDeviceModule())
+            .setAudioDeviceModule(audioDevice)
             .setVideoEncoderFactory(ScreenEncoderFactory(eglContext))
             .createPeerConnectionFactory()
     }
@@ -50,9 +61,10 @@ class AndroidRtcFactory(private val context: Context) : RtcConnection.Factory {
     override fun create(iceServers: List<IceServer>, listener: RtcConnection.Listener): RtcConnection =
         AndroidRtcConnection(factory, factory.createVideoTrack("screen", screenSource), iceServers, listener)
 
-    /** 端末の画面の取得を開始する。 */
-    fun captureScreen(projection: MediaProjection) =
+    override fun captureScreen(projection: MediaProjection) =
         ScreenCapturer(context, eglContext, screenSource.capturerObserver, projection)
+
+    override fun muteOutput(muted: Boolean) = audioDevice.setSpeakerMute(muted)
 }
 
 /** 画面共有に使用するコーデックを、優先する順(H.264、VP8)に並べる。H.264 はハードウェアのエンコーダーだけを使用する。 */

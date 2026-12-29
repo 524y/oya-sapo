@@ -41,8 +41,8 @@ class CallSessionTest {
     private val sharing = ScreenState("c-1", ScreenSharing.SHARING, null)
     private fun inCall(screenOffReason: ScreenReason?) = SessionState.InCall("太郎", connected = true, screenOffReason)
     private fun screenOff(reason: ScreenReason, id: String = "c-1") = ScreenState(id, ScreenSharing.OFF, reason)
-    private fun audioState(volume: Int = 70) =
-        AudioState("c-1", muted = false, micSilenced = false, inPhoneCall = false, volume = volume)
+    private fun audioState(volume: Int = 70, micSilenced: Boolean = false, inPhoneCall: Boolean = false) =
+        AudioState("c-1", muted = false, micSilenced, inPhoneCall, volume)
     private fun candidate(name: String) = IceCandidate(name, "0", 0)
 
     /** 閲覧ページは、ICE restart を行うたびに ice-ufrag を変更する。 */
@@ -310,6 +310,34 @@ class CallSessionTest {
             phone.socket.take()
             phone.audio.pressVolumeKey(20)
             assertEquals(listOf(audioState(20)), phone.socket.take())
+        }
+
+        @Test
+        @DisplayName("電話の通話の開始と終了、マイクの無音を子に通知する")
+        fun reportsPhoneCall() {
+            phone.startCall()
+            phone.socket.take()
+            phone.audio.setPhoneCall(true)
+            assertEquals(
+                listOf(audioState(inPhoneCall = true), audioState(inPhoneCall = true, micSilenced = true)),
+                phone.socket.take(),
+            )
+            phone.audio.setPhoneCall(false)
+            assertEquals(audioState(), phone.socket.take().last())
+        }
+
+        @Test
+        @DisplayName("WebSocket の切断中に電話の状態が変わった場合は、再接続後に最新の状態だけを送信する")
+        fun resendsPhoneCall() {
+            phone.startCall()
+            phone.socket.fail()
+            phone.audio.setPhoneCall(true)
+            phone.loop.advance(700)
+            phone.socket.accept()
+            assertEquals(
+                listOf(audioState(inPhoneCall = true, micSilenced = true)),
+                phone.socket.take().filterIsInstance<AudioState>(),
+            )
         }
 
         @Test

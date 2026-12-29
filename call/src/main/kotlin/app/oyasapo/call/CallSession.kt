@@ -384,7 +384,12 @@ class CallSession(
     }
 
     private fun sendAudioState(call: ActiveCall) {
-        send(AudioState(call.id, muted = false, micSilenced = false, inPhoneCall = false, volume = audio.volume))
+        send(
+            AudioState(
+                call.id, muted = false, micSilenced = audio.micSilenced, inPhoneCall = audio.inPhoneCall,
+                volume = audio.volume,
+            ),
+        )
     }
 
     private fun send(message: Message): Boolean = signaling?.send(message) ?: false

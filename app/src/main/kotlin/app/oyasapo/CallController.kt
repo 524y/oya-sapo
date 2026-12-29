@@ -116,7 +116,7 @@ class CallController(private val context: Context) {
             loop = loop,
             openWebSocket = { server.openWebSocket(registration.token, it) },
             rtcFactory = { servers, listener -> rtcFactory.create(servers, listener) },
-            audio = AndroidCallAudio(context),
+            audio = AndroidCallAudio(context, muteOutput = { rtcFactory.muteOutput(it) }),
             screenCapture = screenCapture,
             log = { Log.i(TAG, it) },
             onStateChange = { if (session === next) handleState(it) },
