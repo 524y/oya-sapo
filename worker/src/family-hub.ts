@@ -50,6 +50,11 @@ interface ViewerSocket {
   email: string;
   standbySince: number | null;
   callId: string | null;
+  /**
+   * この接続から最後にメッセージを受信した通話。callId と異なる場合は、ページが call.started を
+   * 受信したことを確認できていない。切断を検知できずに残った接続を特定するために使用する。
+   */
+  confirmedCallId?: string;
   /** 待機を維持したまま終了した、直前の通話。復帰を要求したページの古い接続を特定するために使用する。 */
   previousCallId?: string;
   connectedAt: number;
@@ -269,6 +274,9 @@ export class FamilyHub extends DurableObject<Env> {
       );
       return;
     }
+    if (info.role === "viewer" && info.confirmedCallId !== call.id) {
+      ws.serializeAttachment({ ...info, confirmedCallId: call.id });
+    }
     await this.handleCallMessage(call, info.role, message);
   }
 
@@ -301,17 +309,31 @@ export class FamilyHub extends DurableObject<Env> {
       );
       ws.serializeAttachment({ ...info, standbySince: info.standbySince ?? now });
       this.releaseStandby(info.email, ws);
-      // 通話中のページを再読み込みした場合は WebRTC の接続が失われているため、前の通話を
-      // 終了する。親アプリは続けて届く viewer.presence を受けて、自動で接続し直す。
       const call = this.activeCall();
-      if (call?.viewerEmail === info.email && !this.participant(call, "viewer")) {
+      if (call?.viewerEmail === info.email && info.callId !== call.id && !this.hasConfirmedViewer(call)) {
+        const old = this.participant(call, "viewer");
         await this.finish(call, "viewer_restarted");
+        if (old) this.close(old, CLOSE_REPLACED, "replaced");
         return;
       }
     } else {
       ws.serializeAttachment({ ...info, standbySince: null });
     }
     this.notifyPresence();
+  }
+
+  /**
+   * 子のページが通話に参加しているかどうか。次の場合は false を返す。呼び出し元は前の通話を終了し、
+   * 親アプリは続けて届く viewer.presence を受けて、新しいページに自動で接続し直す。
+   *
+   * - 通話中のページを再読み込みし、WebRTC の接続が失われた場合。
+   * - 切断を検知できずに残った接続に、通話を割り当てた場合。閲覧ページは call.started を
+   *   受信するとすぐに audio.state を送信するため、応答がない接続は切断されているとみなす。
+   *
+   * 応答したページは、接続の途中(connecting)でも通話を続けられるため、true を返す。
+   */
+  private hasConfirmedViewer(call: Call): boolean {
+    return this.sockets("viewer").some(([, info]) => info.callId === call.id && info.confirmedCallId === call.id);
   }
 
   /**
@@ -470,6 +492,9 @@ export class FamilyHub extends DurableObject<Env> {
         }
       }
       this.send(ws, { type: "call.ended", callId, reason: call?.endReason ?? "not_found" });
+      // 親アプリは、接続の直後に受信した viewer.presence を通話中とみなして処理しない。
+      // 切断中に子が開き直した場合に自動で接続できるように、終了の通知の後にもう一度送信する。
+      if (info.role === "device") this.notifyPresence();
       return;
     }
     // 切断を検知できずに残った古い接続を閉じる。
@@ -479,7 +504,10 @@ export class FamilyHub extends DurableObject<Env> {
     // 待機は通話中も維持する。親がアプリを開き直した場合に、子の操作なしで再び接続するためである。
     ws.serializeAttachment(
       info.role === "viewer"
-        ? { ...info, callId: call.id, standbySince: info.standbySince ?? call.startedAt }
+        ? {
+            ...info, callId: call.id, confirmedCallId: call.id,
+            standbySince: info.standbySince ?? call.startedAt,
+          }
         : { ...info, callId: call.id },
     );
     await this.updateSockets();
@@ -514,8 +542,7 @@ export class FamilyHub extends DurableObject<Env> {
             : { ...info, callId: null, standbySince: null },
       );
     }
-    // viewer_restarted では、新しいページの待機を維持する。
-    if (!keepsStandby(reason) && reason !== "viewer_restarted") this.releaseStandby(call.viewerEmail);
+    if (!keepsStandby(reason) && !keepsOtherStandby(reason)) this.releaseStandby(call.viewerEmail);
     this.notifyPresence();
   }
 
@@ -640,6 +667,16 @@ export class FamilyHub extends DurableObject<Env> {
       // すでに閉じている接続
     }
   }
+}
+
+/**
+ * 通話に参加していないページの待機を継続する終了の理由。
+ *
+ * 子の回線が切断された状態でページを開き直すと、サーバーは古い接続の切断を検知できず、通話は
+ * 時間切れで終了する。開き直したページの待機を維持し、子の操作なしで親アプリと接続する。
+ */
+function keepsOtherStandby(reason: EndReason): boolean {
+  return reason === "viewer_restarted" || reason === "connect_timeout" || reason === "connection_lost";
 }
 
 function defaultDisplayName(email: string): string {

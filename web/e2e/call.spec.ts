@@ -210,3 +210,24 @@ for (const { name, reopenWhile, serverNotices } of [
     await close();
   });
 }
+
+test("待機中の切断をサーバーが検知する前に親がアプリを開いても、閲覧ページが再接続すると自動で接続する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  await signaling.disconnect({ serverNotices: false });
+  await expect(viewer.getByRole("heading", { name: "サーバーに接続しています" })).toBeVisible();
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  // 通話は、切断をサーバーが検知していない古い接続に割り当てられる。
+  await expect(parent.getByRole("button", { name: "終了" })).toBeEnabled();
+
+  signaling.blocked = false;
+  await expectInCall(viewer, parent);
+  // サーバーは、通話の開始後に最初に届くメッセージで、ページが動作していることを確認する。
+  expect(signaling.sent.find((m) => m.callId)?.type).toBe("audio.state");
+  await Promise.all([expectAudio(viewer), expectAudio(parent)]);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});

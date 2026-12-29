@@ -188,7 +188,8 @@ export class Session {
         relayUnavailable: false,
       },
     });
-    if (this.state.muted) this.sendInCall(this.audioState());
+    // ページが call.started を受信したことを、サーバーが確認するためにも使用する。
+    this.sendInCall(this.audioState());
   }
 
   private handleEnded(reason: EndReason): void {

@@ -19,7 +19,7 @@
 2. offer には、音声(`sendrecv`)と映像(`sendonly`)の transceiver を含める。
 3. 5秒以内に answer が届かない場合は、offer を再送する。サーバーは、相手の WebSocket が切断されている間のメッセージを保存しない。
 4. ICE の状態が変わるたびに `call.state` を送信する。
-5. WebSocket の再接続後は、`call.resume` に続けて、最新の `call.state`、`screen.state`、`audio.state` を送信する。通話が終了している場合は `call.ended` が返る。
+5. WebSocket の再接続後は、`call.resume` に続けて、最新の `call.state`、`screen.state`、`audio.state` を送信する。通話が終了している場合は `call.ended` が返り、続けて `viewer.presence` が届く。
 6. `callId` を失った場合(アプリの再起動など)は、`call.start` を送信する。サーバーは前の通話を終了し、待機中の子との新しい通話を開始する。
 7. WebSocket の終了コードが `4001`(新しい接続に置き換え)または `4403`(登録の解除)の場合は、再接続しない。
 8. `Authorization: Bearer <端末トークン>` に加えて、アプリを識別する `User-Agent` を送信する。`workers.dev` では、ライブラリの既定の `User-Agent` が Browser Integrity Check で拒否される場合がある。
