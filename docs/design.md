@@ -116,9 +116,11 @@ sequenceDiagram
     Note over A: 親がアプリを開く
     A->>S: WebSocket 接続(端末トークン)
     S->>A: viewer.presence(待機中)
+    A->>S: device.status(不足している設定)
     A->>S: call.start(自動送信)
     S->>A: call.started(iceServers)
     S->>B: call.started(iceServers)
+    S->>B: device.status(保存した最新の内容)
     A->>S: rtc.offer
     S->>B: rtc.offer
     B->>S: rtc.answer
@@ -158,6 +160,7 @@ JSON 形式で、共通項目は `v`(プロトコルの版、初版は 1)、`typ
 |---|---|---|
 | `viewer.standby` | 子 | 待機の開始と解除 |
 | `viewer.presence` | サーバー | 待機中の子の有無(`standby`)、表示名、別の端末がサポート中かどうか(`busy`)を親に通知 |
+| `device.status` | 親 | 不足している設定(`missing`)の報告。空の配列は不足がないことを示す。サーバーは端末ごとに保存し、通話中の子に転送する |
 | `call.start` | 親 | 通話の開始を要求。待機中の子がいる場合に自動で送信 |
 | `call.started` | サーバー | 通話の成立。`iceServers` と相手の表示名(`peerName`)を含む |
 | `call.state` | 親・子 | ICE の接続状態(`connected` / `disconnected`)をサーバーに報告 |
@@ -170,6 +173,20 @@ JSON 形式で、共通項目は `v`(プロトコルの版、初版は 1)、`typ
 | `audio.state` | 親・子 | ミュート、マイク無音、電話中の通知 |
 | `audio.volume` | 子 | 親の端末の音量を変更 |
 | `error` | サーバー | エラーコード |
+
+#### 不足している設定の通知
+
+`device.status` の `missing` には、次の値を含める。`callId` は付けない。
+
+| 値 | 不足している設定 |
+|---|---|
+| `microphone` | マイクの許可 |
+| `notifications` | 通知の許可(Android 13 以降) |
+| `overlay` | 「他のアプリの上に重ねて表示」の許可 |
+| `unused_app_restrictions` | 「使用していないアプリ」の制限の無効化 |
+
+- 親アプリは、WebSocket の接続直後(再接続時も含む)に `call.start` と `call.resume` より先に送信し、内容が変わった場合にも送信する。
+- サーバーは、通話中の端末から受信した場合に、同じメッセージを子に転送する。子の通話の開始時と復帰時には、保存した最新の内容を送信する。一度も報告していない端末については送信しない。
 
 ### 状態遷移
 
@@ -214,7 +231,7 @@ stateDiagram-v2
 | `/` と静的ファイル | Cloudflare Access | 閲覧ページ |
 | `/api/viewer/ws` | Access の JWT + `Origin` の検証 | 閲覧ページの WebSocket |
 | `/api/viewer/pairing-codes` | Access の JWT | ペアリングコードの発行 |
-| `/api/viewer/devices` | Access の JWT | 端末の一覧、名前の変更、失効 |
+| `/api/viewer/devices` | Access の JWT | 端末の一覧(不足している設定を含む)、名前の変更、失効 |
 | `/api/device/pair` | ペアリングコード + レート制限 | 端末トークンの発行 |
 | `/api/device/ws` | 端末トークン(`Authorization` ヘッダー) | 親アプリの WebSocket |
 
@@ -231,10 +248,12 @@ stateDiagram-v2
 
 | テーブル | 主な列 |
 |---|---|
-| `devices` | `id`、`name`、`token_hash`、`created_at`、`last_seen_at`、`revoked_at` |
+| `devices` | `id`、`name`、`token_hash`、`created_at`、`last_seen_at`、`revoked_at`、`missing`(不足している設定。未報告の場合は `NULL`) |
 | `pairing_codes` | `code_hash`、`expires_at`、`failed_attempts` |
 | `viewers` | `email`、`display_name`、`last_standby_at` |
 | `calls` | `id`、`device_id`、`viewer_email`、`state`、`started_at`、`ended_at`、`end_reason`、ICE の切断と時間制限の時刻、再接続時に再送する画面と音声の状態 |
+
+テーブルに列を追加する場合は、`CREATE TABLE IF NOT EXISTS` では既存のテーブルが変更されないため、`FamilyHub` の起動時に列の有無を確認して `ALTER TABLE` で追加する。
 
 ### TURN の認証情報
 
@@ -271,7 +290,7 @@ Android 15 以降では、ストア以外からインストールしたアプリ
 
 初回の起動時に、必要な許可を1つずつ表示し、対応する設定画面を開く。すべての許可がそろうまでは、不足している項目を表示する。
 
-Android 11 以降では、数か月使用していないアプリの権限が自動で取り消される。サポート用のアプリは使用間隔が長くなるため、`createManageUnusedAppRestrictionsIntent()` の設定画面を開き、この制限を無効にする。権限が不足している場合や制限が有効な場合は、子の閲覧ページに警告を表示する。
+Android 11 以降では、数か月使用していないアプリの権限が自動で取り消される。サポート用のアプリは使用間隔が長くなるため、`createManageUnusedAppRestrictionsIntent()` の設定画面を開き、この制限を無効にする。権限が不足している場合や制限が有効な場合は、`device.status`(第4章を参照)で報告する。閲覧ページは、端末の一覧と通話中の画面に、不足している設定、使用できない機能、対処方法を警告として表示する。端末の一覧には、最後に接続した時点の内容を表示する。
 
 ### PC での任意の設定(確認画面の省略)
 
@@ -481,7 +500,6 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 | 項目 | 推奨案 | 決定の期限 |
 |---|---|---|
 | 親の端末の遠隔更新 | 第1段階は手動。その後、Google Play の内部テスト配布を検討する | 第2段階の開始前 |
-| 親の端末の権限不足を子に通知するメッセージ | 第6章の警告に使用する。親が送信するメッセージを第4章に追加し、不足している項目を含める | 作業順序4の開始前 |
 | 一番新しい端末の機種と OS | Android 15 以降なら、第6章の動作の違いを両方の端末で確認する | 作業順序4の開始前 |
 
 ## 14. 根拠と未確認の事項

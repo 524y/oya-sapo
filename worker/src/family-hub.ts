@@ -10,6 +10,8 @@ import {
   type IceServer,
   type Message,
   type MessageFrom,
+  type MessageOf,
+  type MissingItem,
 } from "@oya-sapo/protocol";
 import { DurableObject } from "cloudflare:workers";
 import {
@@ -66,6 +68,8 @@ export interface Device {
   name: string;
   createdAt: number;
   lastSeenAt: number | null;
+  /** 端末で不足している設定。端末が一度も報告していない場合は null。 */
+  missing: MissingItem[] | null;
 }
 
 type SnapshotColumn = "device_screen" | "device_audio" | "viewer_audio";
@@ -93,7 +97,8 @@ CREATE TABLE IF NOT EXISTS devices (
   token_hash TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  missing TEXT
 );
 CREATE TABLE IF NOT EXISTS pairing_codes (
   code_hash TEXT PRIMARY KEY,
@@ -132,8 +137,15 @@ export class FamilyHub extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql.exec(SCHEMA);
+    this.migrate();
     // 休止から復帰させずに死活確認へ応答する。
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
+
+  /** 作成済みのテーブルに、後から追加した列を追加する。 */
+  private migrate(): void {
+    const columns = this.sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('devices')").toArray();
+    if (!columns.some(({ name }) => name === "missing")) this.sql.exec("ALTER TABLE devices ADD COLUMN missing TEXT");
   }
 
   // --- 端末とペアリング(Worker から RPC で呼び出す) ---
@@ -180,11 +192,14 @@ export class FamilyHub extends DurableObject<Env> {
 
   listDevices(): Device[] {
     return this.sql
-      .exec<{ id: string; name: string; created_at: number; last_seen_at: number | null }>(
-        "SELECT id, name, created_at, last_seen_at FROM devices WHERE revoked_at IS NULL ORDER BY created_at",
+      .exec<{ id: string; name: string; created_at: number; last_seen_at: number | null; missing: string | null }>(
+        "SELECT id, name, created_at, last_seen_at, missing FROM devices WHERE revoked_at IS NULL ORDER BY created_at",
       )
       .toArray()
-      .map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at, lastSeenAt: row.last_seen_at }));
+      .map((row) => ({
+        id: row.id, name: row.name, createdAt: row.created_at, lastSeenAt: row.last_seen_at,
+        missing: parseMissing(row.missing),
+      }));
   }
 
   renameDevice(id: string, name: string): boolean {
@@ -257,6 +272,7 @@ export class FamilyHub extends DurableObject<Env> {
     const message = parsed.message;
     if (info.role === "device") {
       if (message.type === "call.start") return this.startCall(ws, info);
+      if (message.type === "device.status") return this.updateDeviceStatus(info.deviceId, message);
     } else if (message.type === "viewer.standby") {
       return this.setStandby(ws, info, message.active, message.displayName);
     }
@@ -394,6 +410,23 @@ export class FamilyHub extends DurableObject<Env> {
     );
   }
 
+  // --- 端末の状態 ---
+
+  /** 親アプリは再接続後の call.resume より先に送信するため、接続ではなく端末で通話を特定する。 */
+  private updateDeviceStatus(deviceId: string, message: MessageOf<"device.status">): void {
+    this.sql.exec("UPDATE devices SET missing = ? WHERE id = ?", JSON.stringify(message.missing), deviceId);
+    const call = this.activeCall();
+    if (call?.deviceId === deviceId) this.sendTo(call, "viewer", message);
+  }
+
+  /** 通話を開始または復帰した子に、保存した端末の状態を送信する。 */
+  private sendDeviceStatus(call: Call): void {
+    const row = this.sql
+      .exec<{ missing: string | null }>("SELECT missing FROM devices WHERE id = ?", call.deviceId).one();
+    const missing = parseMissing(row.missing);
+    if (missing) this.sendTo(call, "viewer", { type: "device.status", missing });
+  }
+
   // --- 通話 ---
 
   private async startCall(ws: WebSocket, info: DeviceSocket): Promise<void> {
@@ -429,6 +462,7 @@ export class FamilyHub extends DurableObject<Env> {
     this.sendTo(call, "viewer", {
       type: "call.started", callId: call.id, iceServers: iceServers.viewer, peerName: this.deviceName(call.deviceId),
     });
+    this.sendDeviceStatus(call);
     if (iceServers.fallback) {
       this.sendTo(call, "viewer", { type: "error", callId: call.id, code: "turn_unavailable" });
     }
@@ -521,6 +555,7 @@ export class FamilyHub extends DurableObject<Env> {
       if (snapshot) ws.send(snapshot);
     }
     if (info.role === "viewer") {
+      this.sendDeviceStatus(call);
       if (call.confirmDeadline !== null) this.sendConfirm(call);
       // 切断中に親がアプリを開き直した場合は、子の復帰を待っている。
       this.notifyPresence();
@@ -681,6 +716,10 @@ function keepsOtherStandby(reason: EndReason): boolean {
 
 function defaultDisplayName(email: string): string {
   return email.split("@")[0]!.slice(0, 40) || "家族";
+}
+
+function parseMissing(json: string | null): MissingItem[] | null {
+  return json === null ? null : (JSON.parse(json) as MissingItem[]);
 }
 
 function toCall(row: CallRow): Call {

@@ -231,3 +231,42 @@ test("待機中の切断をサーバーが検知する前に親がアプリを�
   await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
   await close();
 });
+
+test("相手の端末で不足している設定を、通話中の画面と端末の一覧に表示する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await viewer.reload();
+  const list = viewer.locator("#devices");
+  await expect(list).toContainText("まだ接続していません");
+  await expect(list).not.toContainText("設定が不足しています");
+
+  await parent.getByLabel("重ねて表示").check();
+  await startStandby(viewer);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  const warnings = viewer.locator("#warnings li");
+  await expect(warnings).toHaveText([/「終了」ボタンが相手の画面に常時表示されません.*許可してください/]);
+
+  // 通話中に設定を変更すると、表示に反映する。子の WebSocket の切断中の変更も、復帰後に反映する。
+  await parent.getByLabel("マイク").check();
+  await expect(warnings).toHaveText([/相手の声が聞こえません/, /常時表示されません/]);
+  await signaling.disconnect();
+  await expect(viewer.getByText("サーバーとの接続が切れました")).toBeVisible();
+  await parent.getByLabel("マイク").uncheck();
+  await parent.getByLabel("重ねて表示").uncheck();
+  await parent.getByLabel("使用していないアプリの制限").check();
+  signaling.blocked = false;
+  await expect(warnings).toHaveText([/数か月使用しないと/]);
+
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(list).toContainText("最後に接続した時点で次の設定が不足しています");
+  await expect(list.getByRole("listitem").filter({ hasText: "数か月使用しないと" }).last()).toBeVisible();
+  await parent.getByLabel("使用していないアプリの制限").uncheck();
+  await expect(async () => {
+    await viewer.reload();
+    await expect(list).toContainText("最後の接続", { timeout: 1000 });
+    await expect(list).not.toContainText("設定が不足しています", { timeout: 1000 });
+  }).toPass();
+  await close();
+});

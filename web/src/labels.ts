@@ -1,4 +1,4 @@
-import type { EndReason, ScreenReason } from "@oya-sapo/protocol";
+import { MISSING_ITEMS, type EndReason, type MissingItem, type ScreenReason } from "@oya-sapo/protocol";
 import type { CallView, Notice, SessionState } from "./session.ts";
 
 const END_LABELS: Record<EndReason, string> = {
@@ -23,6 +23,23 @@ const SCREEN_LABELS: Record<ScreenReason, string> = {
   stopped_by_system: "相手の端末の OS が画面共有を停止しました。",
 };
 
+/** 不足している設定、使用できない機能、対処方法の順に記載する。 */
+const MISSING_LABELS: Record<MissingItem, string> = {
+  microphone:
+    "マイクが許可されていないため、相手の声が聞こえません。相手の端末の「設定」で、このアプリのマイクを許可してください。",
+  notifications:
+    "通知が許可されていないため、通話中の通知が相手の端末に表示されません。相手の端末の「設定」で、このアプリの通知を許可してください。",
+  overlay:
+    "「他のアプリの上に重ねて表示」が許可されていないため、通話中の「終了」ボタンが相手の画面に常時表示されません。相手の端末の「設定」で許可してください。許可を選択できない場合は、アプリ情報の画面で「制限付き設定を許可」を先に選択してください。",
+  unused_app_restrictions:
+    "「使用していないアプリ」の制限が有効なため、数か月使用しないとマイクなどの許可が自動で取り消されます。相手の端末のアプリ情報の画面で、この制限を無効にしてください。",
+};
+
+/** 相手の端末で不足している設定の警告。重要な順に並べる。 */
+export function missingWarnings(missing: readonly MissingItem[]): string[] {
+  return MISSING_ITEMS.filter((item) => missing.includes(item)).map((item) => MISSING_LABELS[item]);
+}
+
 export function noticeLabel(notice: Notice): string {
   if (notice.type === "ended") return END_LABELS[notice.reason];
   if (notice.type === "replaced") return "別のページで待機または通話を始めたため、このページの待機を解除しました。";
@@ -45,10 +62,10 @@ export function callWarnings(state: SessionState): string[] {
   if (call.connected === false) warnings.push("接続が切れました。自動で再接続しています。60秒以内に復帰しない場合は終了します。");
   else if (!online && call.connected) warnings.push("サーバーとの接続が切れました。通話を続けたまま、自動で再接続しています。");
   if (call.peerAudio.inPhoneCall) warnings.push("相手は電話の通話中です。画面を確認できたら電話を切ってください。アプリの音声通話に切り替わります。");
-  else if (call.peerAudio.micSilenced) warnings.push("相手の端末がマイクを無音にしています。電話の着信などが考えられます。");
+  else if (call.peerAudio.micSilenced && !call.missing.includes("microphone")) warnings.push("相手の端末がマイクを無音にしています。電話の着信などが考えられます。");
   else if (call.peerAudio.muted) warnings.push("相手のマイクがミュートされています。");
   if (call.relayUnavailable && !call.connected) warnings.push("中継サーバーを使用できません。回線によっては接続できない場合があります。");
-  return warnings;
+  return [...warnings, ...missingWarnings(call.missing)];
 }
 
 export function formatDuration(ms: number): string {

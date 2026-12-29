@@ -72,6 +72,9 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .devices { display: grid; margin: 0; padding: 0; list-style: none; }
 .devices li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 0; border-top: 1px solid var(--line); }
 .devices li > div { min-width: 0; overflow-wrap: anywhere; }
+.devices .message { margin-top: 0.5rem; font-size: 0.9rem; }
+.devices .message ul { display: grid; gap: 0.4rem; margin: 0.4rem 0 0; padding-left: 1.2rem; }
+.devices .message li { display: list-item; padding: 0; border: 0; }
 .devices .actions { display: flex; gap: 0.5rem; }
 
 .call { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100dvh; }
@@ -79,7 +82,8 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .call-head h1 { font-size: 1.1rem; overflow-wrap: anywhere; }
 .call-head p { color: var(--muted); font-size: 0.9rem; }
 #duration { font-variant-numeric: tabular-nums; font-size: 1.1rem; }
-.warnings { grid-row: 2; display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+/* 警告が多い場合も、相手の画面を表示する領域を確保する。 */
+.warnings { grid-row: 2; display: grid; gap: 1px; max-height: 35dvh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .warnings li { padding: 0.5rem 1rem; background: var(--warning-bg); color: var(--warning-text); }
 .stage { grid-row: 3; position: relative; min-height: 0; background: #0b0f0e; }
 .stage video { width: 100%; height: 100%; object-fit: contain; }

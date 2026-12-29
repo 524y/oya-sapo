@@ -1,5 +1,5 @@
 import {
-  keepsStandby, type EndReason, type Message, type MessageOf,
+  keepsStandby, type EndReason, type Message, type MessageOf, type MissingItem,
 } from "@oya-sapo/protocol";
 import { RtcCall } from "./rtc.ts";
 import { Signaling, type Incoming } from "./signaling.ts";
@@ -29,6 +29,8 @@ export interface CallView {
   /** 継続の確認の期限(performance.now() の値) */
   confirmUntil: number | null;
   relayUnavailable: boolean;
+  /** 相手の端末で不足している設定 */
+  missing: MissingItem[];
 }
 
 interface Handlers {
@@ -136,6 +138,7 @@ export class Session {
 
   private handleMessage(message: Incoming): void {
     if (message.type === "call.started") return this.startCall(message);
+    if (message.type === "device.status") return this.updateCall({ missing: message.missing });
     if (!("callId" in message) || !this.callId || message.callId !== this.callId) return;
     switch (message.type) {
       case "call.ended":
@@ -186,6 +189,7 @@ export class Session {
         volume: null,
         confirmUntil: null,
         relayUnavailable: false,
+        missing: [],
       },
     });
     // ページが call.started を受信したことを、サーバーが確認するためにも使用する。
