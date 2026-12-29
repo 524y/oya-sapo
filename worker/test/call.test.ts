@@ -71,6 +71,24 @@ describe("待機と通話の開始", () => {
     expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
   });
 
+  it("死活確認が途絶えた子が接続し直して待機すると、待っている親に通知する", async () => {
+    const { token } = await pairDevice();
+    const suspended = await connectViewer();
+    suspended.send(standby());
+    await settle();
+    await advance(3 * MIN);
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+    // ping には Durable Object を休止したまま応答するため、再開は検知できない。ページは接続し直す必要がある。
+    suspended.sendRaw("ping");
+    await device.expectNone("viewer.presence");
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true, busy: false });
+    device.send({ type: "call.start" });
+    expect((await viewer.next("call.started")).callId).toBe((await device.next("call.started")).callId);
+  });
+
   it("同じ子が別のページで待機すると、前のページの待機を解除する", async () => {
     const first = await connectViewer();
     first.send(standby());

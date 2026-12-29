@@ -312,3 +312,32 @@ test("相手の端末で不足している設定を、通話中の画面と端�
   }).toPass();
   await close();
 });
+
+test("ページの処理が長時間停止した後に再開しても、待機と通話を継続する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await viewer.clock.install();
+  const signaling = await interceptSignaling(viewer);
+  await pairByApi(viewer, parent);
+  await startStandby(viewer);
+  // スマートフォンでほかのアプリに切り替えた場合などの、処理の停止を再現する。
+  await viewer.clock.fastForward("05:00");
+  await expect.poll(() => signaling.connections).toBe(2);
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await parent.getByRole("button", { name: "開始" }).click();
+  await expectVideo(viewer);
+
+  await viewer.clock.fastForward("02:00");
+  await expect.poll(() => signaling.sent.filter((m) => m.type === "call.resume").length).toBe(1);
+  await expect(viewer.getByText("サーバーとの接続が切れました")).toBeHidden();
+  await expectInCall(viewer, parent);
+  await Promise.all([expectAudio(viewer), expectAudio(parent), expectVideo(viewer)]);
+  await expect(parent.locator("#end-reason")).toHaveText("なし");
+  // 復帰後も、相手への依頼が届く。
+  await parent.getByRole("button", { name: "画面をロック" }).click();
+  await viewer.getByRole("button", { name: "画面共有の再開を依頼する" }).click();
+  await expect(parent.getByRole("status")).toHaveText("画面共有の確認画面を表示しています");
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
+  await close();
+});
