@@ -121,6 +121,8 @@ class FakeRtc(val iceServers: List<IceServer>, private val listener: RtcConnecti
     val offers = mutableListOf<Boolean>()
     val answers = mutableListOf<String>()
     val candidates = mutableListOf<IceCandidate>()
+    var screenEnabled = false
+        private set
     var closed = false
         private set
 
@@ -139,6 +141,11 @@ class FakeRtc(val iceServers: List<IceServer>, private val listener: RtcConnecti
     override fun addCandidate(candidate: IceCandidate) {
         check(answers.isNotEmpty()) { "answer を適用する前に candidate を追加しました" }
         candidates += candidate
+    }
+
+    override fun setScreenEnabled(enabled: Boolean) {
+        check(!closed) { "接続を終了した後に映像を変更しました" }
+        screenEnabled = enabled
     }
 
     override fun close() {
@@ -176,6 +183,75 @@ class FakeAudio : CallAudio {
     }
 }
 
+/** 親の操作と OS の動作を再現できる、端末の画面の取得 */
+class FakeScreen : ScreenCapture {
+    private var onEvent: ((ScreenCapture.Event) -> Unit)? = null
+    val active: Boolean get() = onEvent != null
+    var consentVisible = false
+        private set
+    var capturing = false
+        private set
+
+    /** 確認画面を表示した、または前面に表示し直した回数 */
+    var requests = 0
+        private set
+
+    override var locked = false
+
+    override fun start(onEvent: (ScreenCapture.Event) -> Unit) {
+        check(!active) { "画面の取得が二重に開始されました" }
+        this.onEvent = onEvent
+    }
+
+    override fun request() {
+        check(active && !capturing)
+        requests++
+        consentVisible = true
+    }
+
+    override fun stop() {
+        check(active) { "開始していない画面の取得を停止しました" }
+        onEvent = null
+        consentVisible = false
+        capturing = false
+    }
+
+    // --- 親の操作と OS の動作 ---
+
+    fun allow() = answer(ScreenCapture.Event.STARTED)
+    fun deny() = answer(ScreenCapture.Event.DENIED)
+    fun failToStart() = answer(ScreenCapture.Event.FAILED)
+
+    private fun answer(event: ScreenCapture.Event) {
+        check(consentVisible) { "確認画面が表示されていません" }
+        consentVisible = false
+        capturing = event == ScreenCapture.Event.STARTED
+        emit(event)
+    }
+
+    /** 親がステータスバーなどから停止した。 */
+    fun stopByUser() {
+        check(capturing)
+        capturing = false
+        emit(ScreenCapture.Event.STOPPED)
+    }
+
+    /** @param stopsCapture Android 15 QPR1 以降では、ロックすると取得が停止する。 */
+    fun lock(stopsCapture: Boolean = true) {
+        locked = true
+        if (stopsCapture && capturing) stopByUser()
+    }
+
+    fun unlock() {
+        locked = false
+        emit(ScreenCapture.Event.UNLOCKED)
+    }
+
+    private fun emit(event: ScreenCapture.Event) {
+        onEvent?.invoke(event)
+    }
+}
+
 /** 1台の親の端末。[relaunch] でアプリのプロセスの再起動を再現する。 */
 class Phone {
     var loop = FakeEventLoop()
@@ -183,6 +259,8 @@ class Phone {
     val sockets = mutableListOf<FakeSocket>()
     val rtcs = mutableListOf<FakeRtc>()
     var audio = FakeAudio()
+        private set
+    var screen = FakeScreen()
         private set
     var states = mutableListOf<SessionState>()
         private set
@@ -198,6 +276,7 @@ class Phone {
         openWebSocket = { listener -> FakeSocket(loop, listener).also { sockets += it } },
         rtcFactory = { servers, listener -> FakeRtc(servers, listener).also { rtcs += it } },
         audio = audio,
+        screenCapture = screen,
         log = {},
         onStateChange = { states += it },
     )
@@ -206,6 +285,7 @@ class Phone {
     fun relaunch() {
         loop = FakeEventLoop()
         audio = FakeAudio()
+        screen = FakeScreen()
         states = mutableListOf()
         session = newSession()
         open()
@@ -223,7 +303,7 @@ class Phone {
         socket.deliver(presence(standby))
     }
 
-    /** 通話が成立し、ICE が接続された状態まで進める。 */
+    /** 通話が成立し、ICE が接続された状態まで進める。画面共有の確認画面が表示されている。 */
     fun startCall(id: String = "c-1") {
         connect()
         beginCall(id)

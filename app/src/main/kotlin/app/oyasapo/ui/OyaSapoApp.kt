@@ -53,43 +53,62 @@ import app.oyasapo.call.PairingResult
 import app.oyasapo.call.SessionState
 import app.oyasapo.call.normalizePairingCode
 import app.oyasapo.call.protocol.MAX_NAME_LENGTH
+import app.oyasapo.call.protocol.MissingItem
 import kotlinx.coroutines.launch
 
-private enum class Screen { STATUS, SETTINGS, PAIRING }
+private enum class Screen { STATUS, SETTINGS, SETUP, PAIRING }
 
 private const val PAIRING_CODE_LENGTH = 8
 
 /**
  * @param deviceName 登録済みの端末名。登録していない場合は null。
+ * @param missing 不足している設定
+ * @param setupCompleted 初期設定の案内が完了している場合は true。
+ * @param onOpenSetting 不足している設定に対応する、確認画面または設定画面を開く。
  * @param onPair ペアリングコードと端末名で登録する。成功した場合は null を返す。
  */
 @Composable
 fun OyaSapoApp(
     deviceName: String?,
     state: SessionState,
-    microphoneMissing: Boolean,
+    missing: Set<MissingItem>,
+    setupCompleted: Boolean,
     onEnd: () -> Unit,
     onAllowMicrophone: () -> Unit,
+    onOpenSetting: (MissingItem) -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onSetupComplete: () -> Unit,
     onPair: suspend (code: String, name: String) -> PairingResult.Failure?,
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.STATUS) }
-    // 設定を開いている間に通話が始まった場合は、通話の画面に戻る。
+    // 設定や初期設定の案内を開いている間に通話が始まった場合は、通話の画面を表示する。
     LaunchedEffect(state.isCallActive) { if (state.isCallActive) screen = Screen.STATUS }
     BackHandler(enabled = screen != Screen.STATUS) { screen = Screen.STATUS }
 
     when {
+        screen == Screen.SETUP || (!setupCompleted && !state.isCallActive) -> SetupScreen(
+            missing = missing,
+            onOpen = onOpenSetting,
+            onOpenAppInfo = onOpenAppInfo,
+            onComplete = {
+                onSetupComplete()
+                screen = Screen.STATUS
+            },
+        )
         deviceName == null || screen == Screen.PAIRING -> PairingScreen(
             onPair = { code, name -> onPair(code, name).also { if (it == null) screen = Screen.STATUS } },
             onClose = if (deviceName == null) null else ({ screen = Screen.STATUS }),
         )
         screen == Screen.SETTINGS -> SettingsScreen(
             deviceName = deviceName,
+            missing = missing,
+            onOpenSetup = { screen = Screen.SETUP },
             onPairAgain = { screen = Screen.PAIRING },
             onClose = { screen = Screen.STATUS },
         )
         else -> StatusScreen(
             state = state,
-            microphoneMissing = microphoneMissing,
+            microphoneMissing = MissingItem.MICROPHONE in missing,
             onEnd = onEnd,
             onAllowMicrophone = onAllowMicrophone,
             onOpenSettings = { screen = Screen.SETTINGS },
@@ -208,8 +227,20 @@ private val PairingResult.Failure.text: Int
     }
 
 @Composable
-private fun SettingsScreen(deviceName: String, onPairAgain: () -> Unit, onClose: () -> Unit) {
+private fun SettingsScreen(
+    deviceName: String,
+    missing: Set<MissingItem>,
+    onOpenSetup: () -> Unit,
+    onPairAgain: () -> Unit,
+    onClose: () -> Unit,
+) {
     FormScreen(stringResource(R.string.settings_title)) {
+        if (missing.isNotEmpty()) {
+            MissingList(missing)
+            Button(onClick = onOpenSetup, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(stringResource(R.string.settings_open_setup))
+            }
+        }
         Text(stringResource(R.string.settings_device_name, deviceName))
         Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME))
         Button(onClick = onPairAgain, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
@@ -221,7 +252,7 @@ private fun SettingsScreen(deviceName: String, onPairAgain: () -> Unit, onClose:
 
 /** 子が初期設定で使用する画面の共通の配置 */
 @Composable
-private fun FormScreen(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun FormScreen(title: String, content: @Composable ColumnScope.() -> Unit) {
     Box(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.TopCenter,

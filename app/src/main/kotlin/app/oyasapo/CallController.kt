@@ -1,14 +1,11 @@
 package app.oyasapo
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.core.app.NotificationManagerCompat
 import app.oyasapo.call.CallSession
 import app.oyasapo.call.EventLoop
 import app.oyasapo.call.PairingResult
@@ -18,8 +15,11 @@ import app.oyasapo.call.Timer
 import app.oyasapo.call.protocol.MissingItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -31,20 +31,36 @@ class CallController(private val context: Context) {
     private val server =
         Server(BuildConfig.SERVER_URL, "oya-sapo-android/${BuildConfig.VERSION_NAME}", OkHttpClient())
     private val rtcFactory by lazy { AndroidRtcFactory(context) }
+    private val setup = DeviceSetup(context)
+    val screenCapture = AndroidScreenCapture(
+        context, appVisible = { visible.value }, startCapturer = { rtcFactory.captureScreen(it) },
+    )
 
     private var session: CallSession? = null
-    private var visible = false
 
     private val mutableDeviceName = MutableStateFlow<String?>(null)
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Closed)
-    private val mutableMissing = MutableStateFlow(missingItems())
+    private val mutableVisible = MutableStateFlow(false)
+    private val mutableMissing = MutableStateFlow<Set<MissingItem>>(emptySet())
+    private val mutableSetupCompleted = MutableStateFlow(setup.completed)
+    private val mutableScreenShared = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** 登録済みの端末名。登録していない場合は null。 */
     val deviceName: StateFlow<String?> = mutableDeviceName.asStateFlow()
     val state: StateFlow<SessionState> = mutableState.asStateFlow()
+
+    /** アプリの画面が表示されている場合は true。 */
+    val visible: StateFlow<Boolean> = mutableVisible.asStateFlow()
     val missing: StateFlow<Set<MissingItem>> = mutableMissing.asStateFlow()
 
+    /** 初期設定の案内が完了している場合は true。 */
+    val setupCompleted: StateFlow<Boolean> = mutableSetupCompleted.asStateFlow()
+
+    /** 画面共有が始まるたびに通知する。 */
+    val screenShared: SharedFlow<Unit> = mutableScreenShared.asSharedFlow()
+
     init {
+        refreshMissing()
         store.load()?.let(::startSession)
         context.getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -54,17 +70,25 @@ class CallController(private val context: Context) {
 
     /** アプリの画面が表示されたとき、または非表示になったときに呼び出す。 */
     fun setVisible(visible: Boolean) {
-        this.visible = visible
+        mutableVisible.value = visible
         if (visible) refreshMissing()
         session?.setVisible(visible)
-        // 前回の開始に失敗した場合に備える。
-        if (visible && state.value.isCallActive) CallService.start(context)
+        if (visible && state.value.isCallActive) {
+            // 前回の開始に失敗した場合に備える。
+            CallService.start(context)
+            screenCapture.showConsentAgain()
+        }
     }
 
     /** 権限の要求の結果と、設定画面での変更を反映する。 */
-    fun refreshMissing() {
-        mutableMissing.value = missingItems()
-        session?.setMissing(missing.value)
+    fun refreshMissing() = setup.check(sharingScreen = screenCapture.isSharing) {
+        mutableMissing.value = it
+        session?.setMissing(it)
+    }
+
+    fun completeSetup() {
+        setup.completed = true
+        mutableSetupCompleted.value = true
     }
 
     fun end() {
@@ -95,28 +119,24 @@ class CallController(private val context: Context) {
             openWebSocket = { server.openWebSocket(registration.token, it) },
             rtcFactory = { servers, listener -> rtcFactory.create(servers, listener) },
             audio = AndroidCallAudio(context),
+            screenCapture = screenCapture,
             log = { Log.i(TAG, it) },
             onStateChange = { if (session === next) handleState(it) },
         )
         session = next
         mutableDeviceName.value = registration.deviceName
         next.setMissing(missing.value)
-        if (visible) next.setVisible(true)
+        if (visible.value) next.setVisible(true)
     }
 
     private fun handleState(state: SessionState) {
-        val wasActive = mutableState.value.isCallActive
+        val previous = mutableState.value
         mutableState.value = state
-        if (state.isCallActive && !wasActive) CallService.start(context)
+        if (state.isCallActive && !previous.isCallActive) CallService.start(context)
+        if (state.sharesScreen && !previous.sharesScreen) mutableScreenShared.tryEmit(Unit)
     }
 
-    /** 「他のアプリの上に重ねて表示」と「使用していないアプリ」の制限は、案内画面とあわせて追加する(作業順序4)。 */
-    private fun missingItems(): Set<MissingItem> = buildSet {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            add(MissingItem.MICROPHONE)
-        }
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) add(MissingItem.NOTIFICATIONS)
-    }
+    private val SessionState.sharesScreen get() = this is SessionState.InCall && screenOffReason == null
 
     private class MainEventLoop : EventLoop {
         private val handler = Handler(Looper.getMainLooper())

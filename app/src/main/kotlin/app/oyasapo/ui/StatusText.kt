@@ -4,6 +4,7 @@ import android.content.res.Resources
 import app.oyasapo.R
 import app.oyasapo.call.SessionState
 import app.oyasapo.call.StopReason
+import app.oyasapo.call.protocol.ScreenReason
 
 /** 親の端末に表示する状態の説明。画面と通知で使用する。 */
 fun SessionState.text(resources: Resources): String {
@@ -21,7 +22,12 @@ fun SessionState.text(resources: Resources): String {
         is SessionState.InCall -> withName(
             when (connected) {
                 null -> R.string.status_starting
-                true -> R.string.status_in_call
+                true -> when (screenOffReason) {
+                    null -> R.string.status_sharing
+                    ScreenReason.NOT_STARTED, ScreenReason.REQUESTING -> R.string.status_in_call
+                    ScreenReason.DENIED, ScreenReason.STOPPED_BY_DEVICE, ScreenReason.SCREEN_LOCKED,
+                    ScreenReason.STOPPED_BY_SYSTEM -> R.string.status_not_sharing
+                }
                 false -> R.string.status_reconnecting
             },
             peerName,

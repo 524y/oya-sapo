@@ -13,6 +13,8 @@
     <string name="status_busy">ほかの端末で使っています。終わるまで、このままお待ちください</string>
     <string name="status_starting">%1$sとつないでいます</string>
     <string name="status_in_call">%1$sとつながっています</string>
+    <string name="status_sharing">%1$sとつながっています。画面が見えています</string>
+    <string name="status_not_sharing">%1$sとつながっています。画面は見えていません</string>
     <string name="status_reconnecting">%1$sとつなぎ直しています</string>
     <string name="status_ending">終了しました</string>
     <string name="status_replaced">つながりが切れました。アプリを開き直してください</string>
@@ -21,6 +23,23 @@
     <string name="allow_microphone">許可する</string>
     <string name="end_call">終了</string>
     <string name="open_settings">設定を開く</string>
+
+    <!-- 初期設定の案内。子が親の端末で操作する。設定画面の項目名は、Android の表示に合わせる。 -->
+    <string name="setup_title">はじめの設定</string>
+    <string name="setup_missing">残っている設定</string>
+    <string name="setup_allow">許可する</string>
+    <string name="setup_open_settings">設定画面を開く</string>
+    <string name="setup_open_app_info">アプリ情報を開く</string>
+    <string name="setup_postpone">あとで設定する</string>
+    <string name="setup_microphone">マイク</string>
+    <string name="setup_microphone_description">声を届けるために使います。次の画面で「アプリの使用時のみ」を選んでください。</string>
+    <string name="setup_notifications">通知</string>
+    <string name="setup_notifications_description">通話中であることと「終了」ボタンを、通知に表示します。</string>
+    <string name="setup_overlay">他のアプリの上に重ねて表示</string>
+    <string name="setup_overlay_description">通話中、画面の端に「終了」ボタンを表示します。次の画面で「oya-sapo」を選び、「他のアプリの上に重ねて表示できるようにする」をオンにしてから、この画面に戻ってください。</string>
+    <string name="setup_overlay_restricted">オンにできない場合は、先に「アプリ情報を開く」を押し、右上の︙から「制限付き設定を許可」を選んでください。︙に表示されない場合は、一度「設定画面を開く」からオンにする操作をすると表示されます。</string>
+    <string name="setup_unused_app">使用していないときの制限の解除</string>
+    <string name="setup_unused_app_description">数か月使わないと、マイクなどの許可が自動で取り消されます。これを防ぐために、次の画面で「使用していない」または「権限を削除」で始まるスイッチをオフにしてから、この画面に戻ってください。</string>
 
     <!-- 端末の登録 -->
     <string name="pairing_title">端末の登録</string>
@@ -38,9 +57,15 @@
     <string name="settings_title">設定</string>
     <string name="settings_device_name">端末名: %1$s</string>
     <string name="settings_version">アプリのバージョン: %1$s</string>
+    <string name="settings_open_setup">残っている設定を行う</string>
     <string name="settings_pair_again">登録し直す</string>
     <string name="close">閉じる</string>
 
     <!-- 通話中の通知 -->
     <string name="notification_channel">通話中の表示</string>
+
+    <!-- 画面共有の確認画面を直接表示できない場合の通知 -->
+    <string name="notification_channel_screen">画面を見せるときの確認</string>
+    <string name="notification_screen_title">画面を見せる準備ができました</string>
+    <string name="notification_screen_text">ここを押してください</string>
 </resources>

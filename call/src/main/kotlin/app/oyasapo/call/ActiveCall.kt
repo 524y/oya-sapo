@@ -6,18 +6,21 @@ import app.oyasapo.call.protocol.IceCandidate
 import app.oyasapo.call.protocol.IceState
 import app.oyasapo.call.protocol.RtcIce
 import app.oyasapo.call.protocol.RtcOffer
+import app.oyasapo.call.protocol.ScreenReason
 
 /**
- * 1回の通話の WebRTC 接続と、SDP と candidate の交換を管理する。
+ * 1回の通話の WebRTC 接続、SDP と candidate の交換、画面共有を管理する。
  *
  * @param send WebSocket が切断されている場合は false を返す。
  */
 internal class ActiveCall(
     started: CallStarted,
     rtcFactory: RtcConnection.Factory,
+    screenCapture: ScreenCapture,
     private val loop: EventLoop,
     private val send: (CallMessage) -> Boolean,
     private val onIceStateChange: () -> Unit,
+    private val onScreenChange: () -> Unit,
 ) {
     val id = started.callId
     val peerName = started.peerName
@@ -53,7 +56,18 @@ internal class ActiveCall(
         private fun onLoop(action: () -> Unit) = loop.post { if (!closed) action() }
     })
 
+    private val screen = ScreenShare(screenCapture) {
+        rtc.setScreenEnabled(screenOffReason == null)
+        onScreenChange()
+    }
+
+    /** 画面を共有していない理由。共有中は null。 */
+    val screenOffReason: ScreenReason? get() = screen.offReason
+
     fun start() = createOffer(iceRestart = false)
+
+    /** 子が画面共有の再開を依頼したときに呼び出す。 */
+    fun requestScreen() = screen.request()
 
     fun acceptAnswer(sdp: String) {
         // offer を再送した場合は、2件目の answer が届く。
@@ -81,6 +95,7 @@ internal class ActiveCall(
         if (closed) return
         closed = true
         offerTimer?.cancel()
+        screen.close()
         rtc.close()
     }
 
@@ -99,8 +114,11 @@ internal class ActiveCall(
     private fun handleState(state: RtcConnection.State) {
         val next = if (state == RtcConnection.State.CONNECTED) IceState.CONNECTED else IceState.DISCONNECTED
         if (iceState != next) {
+            val first = iceState == null
             iceState = next
             onIceStateChange()
+            // 音声がつながってから、親に確認画面の操作を説明できるようにする。
+            if (first && next == IceState.CONNECTED) screen.request()
         }
         if (state == RtcConnection.State.FAILED && negotiation == Negotiation.STABLE) createOffer(iceRestart = true)
     }

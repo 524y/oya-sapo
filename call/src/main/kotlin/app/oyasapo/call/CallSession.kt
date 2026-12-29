@@ -18,6 +18,7 @@ import app.oyasapo.call.protocol.MissingItem
 import app.oyasapo.call.protocol.RtcAnswer
 import app.oyasapo.call.protocol.RtcIce
 import app.oyasapo.call.protocol.ScreenReason
+import app.oyasapo.call.protocol.ScreenRequest
 import app.oyasapo.call.protocol.ScreenSharing
 import app.oyasapo.call.protocol.ScreenState
 import app.oyasapo.call.protocol.ViewerPresence
@@ -55,8 +56,15 @@ sealed interface SessionState {
     /** 子が待機中のため、通話を開始している。 */
     data class Starting(val viewerName: String?) : SessionState
 
-    /** @property connected 最初の接続の途中は null、再接続中は false。 */
-    data class InCall(val peerName: String, val connected: Boolean?) : SessionState
+    /**
+     * @property connected 最初の接続の途中は null、再接続中は false。
+     * @property screenOffReason 画面を共有していない理由。共有中は null。
+     */
+    data class InCall(
+        val peerName: String,
+        val connected: Boolean?,
+        val screenOffReason: ScreenReason?,
+    ) : SessionState
 
     /** 親が通話を終了し、サーバーの応答を待っている。 */
     data object Ending : SessionState
@@ -80,6 +88,7 @@ class CallSession(
     private val openWebSocket: (WebSocketListener) -> WebSocket,
     private val rtcFactory: RtcConnection.Factory,
     private val audio: CallAudio,
+    private val screenCapture: ScreenCapture,
     private val log: (String) -> Unit,
     private val onStateChange: (SessionState) -> Unit,
 ) {
@@ -238,6 +247,7 @@ class CallSession(
                 audio.setVolume(message.volume)
                 sendAudioState(it)
             }
+            is ScreenRequest -> currentCall(message.callId)?.requestScreen()
             is ErrorMessage -> handleError(message.code)
             else -> {}
         }
@@ -292,7 +302,9 @@ class CallSession(
             return
         }
         finishStarting()
-        val call = ActiveCall(message, rtcFactory, loop, ::send, ::handleIceStateChange)
+        val call = ActiveCall(
+            message, rtcFactory, screenCapture, loop, ::send, ::handleIceStateChange, ::handleScreenChange,
+        )
         this.call = call
         audio.start { this.call?.takeUnless { ending }?.let(::sendAudioState) }
         sendStates(call)
@@ -301,6 +313,11 @@ class CallSession(
 
     private fun handleIceStateChange() {
         call?.let(::sendIceState)
+        publish()
+    }
+
+    private fun handleScreenChange() {
+        call?.let(::sendScreenState)
         publish()
     }
 
@@ -337,12 +354,17 @@ class CallSession(
 
     private fun sendStates(call: ActiveCall) {
         sendIceState(call)
-        send(ScreenState(call.id, ScreenSharing.OFF, ScreenReason.NOT_STARTED))
+        sendScreenState(call)
         sendAudioState(call)
     }
 
     private fun sendIceState(call: ActiveCall) {
         call.iceState?.let { send(CallState(call.id, it)) }
+    }
+
+    private fun sendScreenState(call: ActiveCall) {
+        val reason = call.screenOffReason
+        send(ScreenState(call.id, if (reason == null) ScreenSharing.SHARING else ScreenSharing.OFF, reason))
     }
 
     private fun sendAudioState(call: ActiveCall) {
@@ -361,7 +383,11 @@ class CallSession(
     private fun currentState(): SessionState {
         stopped?.let { return SessionState.Stopped(it) }
         if (ending) return SessionState.Ending
-        call?.let { return SessionState.InCall(it.peerName, it.iceState?.let { ice -> ice == IceState.CONNECTED }) }
+        call?.let { call ->
+            return SessionState.InCall(
+                call.peerName, call.iceState?.let { it == IceState.CONNECTED }, call.screenOffReason,
+            )
+        }
         if (starting) return SessionState.Starting(viewerName)
         if (signaling == null) return SessionState.Closed
         if (!online) return if (connectFailed) SessionState.Offline else SessionState.Connecting

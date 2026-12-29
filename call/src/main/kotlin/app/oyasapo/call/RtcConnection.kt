@@ -18,6 +18,9 @@ interface RtcConnection {
 
     fun addCandidate(candidate: IceCandidate)
 
+    /** 端末の画面の送信を開始または停止する。再ネゴシエーションは行わない。 */
+    fun setScreenEnabled(enabled: Boolean)
+
     fun close()
 
     enum class State { CONNECTED, DISCONNECTED, FAILED }

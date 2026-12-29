@@ -3,4 +3,21 @@
     <style name="Theme.OyaSapo" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>
+
+    <!-- OS の確認画面の背後に、操作していた画面を表示したままにする。 -->
+    <style name="Theme.OyaSapo.Transparent" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <style name="Widget.OyaSapo.EndCall" parent="android:Widget.Material.Button">
+        <item name="android:background">@drawable/end_call_background</item>
+        <item name="android:minWidth">64dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/overlay_text</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
 </resources>

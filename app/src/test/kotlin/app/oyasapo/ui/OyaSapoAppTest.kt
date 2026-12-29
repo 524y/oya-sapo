@@ -1,5 +1,6 @@
 package app.oyasapo.ui
 
+import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -24,7 +26,10 @@ import androidx.compose.ui.unit.dp
 import app.oyasapo.call.PairingResult
 import app.oyasapo.call.SessionState
 import app.oyasapo.call.StopReason
+import app.oyasapo.call.protocol.MissingItem
+import app.oyasapo.call.protocol.ScreenReason
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +47,11 @@ class OyaSapoAppTest {
 
     private var deviceName by mutableStateOf<String?>("母のスマホ")
     private var state by mutableStateOf<SessionState>(SessionState.Waiting("太郎", busy = false))
-    private var microphoneMissing by mutableStateOf(false)
+    private var missing by mutableStateOf(emptySet<MissingItem>())
+    private var setupCompleted by mutableStateOf(true)
+    private val opened = mutableListOf<MissingItem>()
+    private var appInfoOpened = 0
+    private val inCall = SessionState.InCall("太郎", connected = true, ScreenReason.REQUESTING)
     private var ended = 0
     private var microphoneRequested = 0
     private val pairings = mutableListOf<Pair<String, String>>()
@@ -54,9 +63,13 @@ class OyaSapoAppTest {
                 OyaSapoApp(
                     deviceName = deviceName,
                     state = state,
-                    microphoneMissing = microphoneMissing,
+                    missing = missing,
+                    setupCompleted = setupCompleted,
                     onEnd = { ended++ },
                     onAllowMicrophone = { microphoneRequested++ },
+                    onOpenSetting = { opened += it },
+                    onOpenAppInfo = { appInfoOpened++ },
+                    onSetupComplete = { setupCompleted = true },
                     onPair = { code, name ->
                         pairings += code to name
                         pairingResult
@@ -89,9 +102,13 @@ class OyaSapoAppTest {
         assertStatus("ご家族の準備を待っています", SessionState.Waiting(null, busy = false))
         assertStatus("ほかの端末で使っています。終わるまで、このままお待ちください", SessionState.Waiting("太郎", busy = true))
         assertStatus("太郎さんとつないでいます", SessionState.Starting("太郎"))
-        assertStatus("太郎さんとつないでいます", SessionState.InCall("太郎", connected = null))
-        assertStatus("太郎さんとつながっています", SessionState.InCall("太郎", connected = true))
-        assertStatus("太郎さんとつなぎ直しています", SessionState.InCall("太郎", connected = false))
+        assertStatus("太郎さんとつないでいます", SessionState.InCall("太郎", connected = null, ScreenReason.NOT_STARTED))
+        assertStatus("太郎さんとつながっています", inCall)
+        assertStatus("太郎さんとつながっています。画面が見えています", inCall.copy(screenOffReason = null))
+        for (reason in ScreenReason.entries - setOf(ScreenReason.NOT_STARTED, ScreenReason.REQUESTING)) {
+            assertStatus("太郎さんとつながっています。画面は見えていません", inCall.copy(screenOffReason = reason))
+        }
+        assertStatus("太郎さんとつなぎ直しています", SessionState.InCall("太郎", connected = false, screenOffReason = null))
         assertStatus("終了しました", SessionState.Ending)
         assertStatus("つながりが切れました。アプリを開き直してください", SessionState.Stopped(StopReason.REPLACED))
         assertStatus("この端末は登録されていません。ご家族に連絡してください", SessionState.Stopped(StopReason.REVOKED))
@@ -99,7 +116,7 @@ class OyaSapoAppTest {
 
     @Test
     fun endsCall() {
-        state = SessionState.InCall("太郎", connected = true)
+        state = inCall
         show()
         compose.onNodeWithText("終了").performClick()
         assertEquals(1, ended)
@@ -109,7 +126,7 @@ class OyaSapoAppTest {
     @Test
     @Config(qualifiers = "w720dp-h360dp-xhdpi")
     fun showsEndButtonWithLargeText() {
-        state = SessionState.InCall("あ".repeat(40), connected = true)
+        state = inCall.copy(peerName = "あ".repeat(40), screenOffReason = null)
         show(fontScale = 2f)
         compose.onNodeWithText("終了").assertIsDisplayed().assertHeightIsAtLeast(88.dp)
     }
@@ -136,7 +153,7 @@ class OyaSapoAppTest {
 
     @Test
     fun doesNotOpenSettingsDuringCall() {
-        state = SessionState.InCall("太郎", connected = true)
+        state = inCall
         show()
         longPress()
         compose.onNodeWithText("太郎さんとつながっています").assertIsDisplayed()
@@ -147,17 +164,93 @@ class OyaSapoAppTest {
     fun leavesSettingsWhenCallStarts() {
         show()
         longPress()
-        state = SessionState.InCall("太郎", connected = true)
+        state = inCall
         compose.onNodeWithText("終了").assertIsDisplayed()
     }
 
     @Test
     fun asksForMicrophone() {
-        microphoneMissing = true
+        missing = setOf(MissingItem.MICROPHONE)
         show()
         compose.onNodeWithText("声を届けるために、マイクの許可が必要です").assertIsDisplayed()
         compose.onNodeWithText("許可する").performClick()
         assertEquals(1, microphoneRequested)
+    }
+
+    // --- 初期設定の案内 ---
+
+    /** 重要な順に1つずつ表示し、残りの項目を一覧に表示する。 */
+    @Test
+    fun guidesOneItemAtATime() {
+        setupCompleted = false
+        deviceName = null
+        missing = MissingItem.entries.toSet()
+        show()
+        val titles = listOf("マイク", "通知", "他のアプリの上に重ねて表示", "使用していないときの制限の解除")
+        MissingItem.entries.forEachIndexed { index, item ->
+            compose.onNodeWithText(titles[index]).assertIsDisplayed()
+            val list = titles.drop(index).joinToString("\n") { "・$it" }
+            compose.onNodeWithText("残っている設定\n$list").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText(if (index < 2) "許可する" else "設定画面を開く").performScrollTo().performClick()
+            assertEquals(item, opened.last())
+            missing = missing - item
+        }
+        compose.onNodeWithText("端末の登録").assertIsDisplayed()
+        assertTrue(setupCompleted)
+    }
+
+    /** マイク以外は後回しにでき、残りの項目は設定の画面から案内を開き直せる。 */
+    @Test
+    fun postponesItems() {
+        setupCompleted = false
+        missing = setOf(MissingItem.MICROPHONE, MissingItem.OVERLAY)
+        show()
+        compose.onNodeWithText("あとで設定する").assertDoesNotExist()
+        missing = setOf(MissingItem.OVERLAY)
+        compose.onNodeWithText("あとで設定する").performScrollTo().performClick()
+        compose.onNodeWithText("太郎さんの準備を待っています").assertIsDisplayed()
+
+        longPress()
+        compose.onNodeWithText("残っている設定\n・他のアプリの上に重ねて表示").assertIsDisplayed()
+        compose.onNodeWithText("残っている設定を行う").performClick()
+        compose.onNodeWithText("はじめの設定").assertIsDisplayed()
+        missing = emptySet()
+        compose.onNodeWithText("太郎さんの準備を待っています").assertIsDisplayed()
+    }
+
+    /** 「制限付き設定」は Android 15 以降だけに案内する。 */
+    @Test
+    @Config(sdk = [29, 36])
+    fun explainsRestrictedSettings() {
+        setupCompleted = false
+        missing = setOf(MissingItem.OVERLAY)
+        show()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            compose.onNodeWithText("制限付き設定を許可", substring = true).performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("アプリ情報を開く").performScrollTo().performClick()
+            assertEquals(1, appInfoOpened)
+        } else {
+            compose.onNodeWithText("制限付き設定を許可", substring = true).assertDoesNotExist()
+        }
+    }
+
+    /** 案内の途中でも、通話が始まると「終了」のある画面を表示する。 */
+    @Test
+    fun showsCallDuringSetup() {
+        setupCompleted = false
+        missing = setOf(MissingItem.OVERLAY)
+        state = inCall
+        show()
+        compose.onNodeWithText("終了").assertIsDisplayed()
+    }
+
+    /** 文字サイズが2倍の場合も、スクロールするとすべての項目を操作できる。 */
+    @Test
+    fun setupWithLargeText() {
+        setupCompleted = false
+        missing = setOf(MissingItem.OVERLAY)
+        show(fontScale = 2f)
+        compose.onNodeWithText("あとで設定する").performScrollTo().assertIsDisplayed()
     }
 
     @Test

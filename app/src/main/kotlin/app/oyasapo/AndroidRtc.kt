@@ -1,12 +1,14 @@
 package app.oyasapo
 
 import android.content.Context
+import android.media.projection.MediaProjection
 import android.util.Log
 import app.oyasapo.call.RtcConnection
 import app.oyasapo.call.protocol.IceServer
 import org.webrtc.AddIceObserver
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.Logging
 import org.webrtc.MediaConstraints
@@ -14,36 +16,60 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
 import org.webrtc.RtpTransceiver.RtpTransceiverDirection
 import org.webrtc.RtpTransceiver.RtpTransceiverInit
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.VideoCodecInfo
+import org.webrtc.VideoEncoderFactory
+import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import app.oyasapo.call.protocol.IceCandidate as Candidate
 
 /** stream-webrtc-android による WebRTC の接続を作成する。 */
-class AndroidRtcFactory(context: Context) : RtcConnection.Factory {
+class AndroidRtcFactory(private val context: Context) : RtcConnection.Factory {
     private val factory: PeerConnectionFactory
+    private val eglContext: EglBase.Context
 
     init {
         val options = PeerConnectionFactory.InitializationOptions.builder(context)
         // 配布版では、WebRTC の内部のログを出力しない。
         if (!BuildConfig.DEBUG) options.setInjectableLogger({ _, _, _ -> }, Logging.Severity.LS_NONE)
         PeerConnectionFactory.initialize(options.createInitializationOptions())
+        eglContext = EglBase.create().eglBaseContext
         factory = PeerConnectionFactory.builder()
             // 端末がハードウェアのエコー除去とノイズ抑制に対応している場合は、それを使用する(既定の動作)。
             .setAudioDeviceModule(JavaAudioDeviceModule.builder(context).createAudioDeviceModule())
-            // 最初の offer に映像のコーデックを含めるために指定する。
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(null, true, true))
+            .setVideoEncoderFactory(ScreenEncoderFactory(eglContext))
             .createPeerConnectionFactory()
     }
 
+    private val screenSource = factory.createVideoSource(/* isScreencast = */ true)
+
     override fun create(iceServers: List<IceServer>, listener: RtcConnection.Listener): RtcConnection =
-        AndroidRtcConnection(factory, iceServers, listener)
+        AndroidRtcConnection(factory, factory.createVideoTrack("screen", screenSource), iceServers, listener)
+
+    /** 端末の画面の取得を開始する。 */
+    fun captureScreen(projection: MediaProjection) =
+        ScreenCapturer(context, eglContext, screenSource.capturerObserver, projection)
+}
+
+/** 画面共有に使用するコーデックを、優先する順(H.264、VP8)に並べる。H.264 はハードウェアのエンコーダーだけを使用する。 */
+private class ScreenEncoderFactory(eglContext: EglBase.Context) : VideoEncoderFactory {
+    private val encoders = DefaultVideoEncoderFactory(eglContext, true, false)
+
+    override fun createEncoder(info: VideoCodecInfo) = encoders.createEncoder(info)
+
+    override fun getSupportedCodecs(): Array<VideoCodecInfo> {
+        val codecs = encoders.supportedCodecs
+        return listOf("H264", "VP8").flatMap { name -> codecs.filter { it.name == name } }.toTypedArray()
+    }
 }
 
 private class AndroidRtcConnection(
     factory: PeerConnectionFactory,
+    private val screen: VideoTrack,
     iceServers: List<IceServer>,
     private val listener: RtcConnection.Listener,
 ) : RtcConnection {
@@ -61,11 +87,12 @@ private class AndroidRtcConnection(
 
     init {
         connection.addTransceiver(microphone, RtpTransceiverInit(RtpTransceiverDirection.SEND_RECV))
-        // 画面共有の開始時に再ネゴシエーションを行わないように、映像も最初の offer に含める。
-        connection.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiverInit(RtpTransceiverDirection.SEND_ONLY),
-        )
     }
+
+    /** 画面共有の開始時に再ネゴシエーションを行わないように、映像も最初の offer に含める。 */
+    private val screenSender = connection.addTransceiver(
+        MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiverInit(RtpTransceiverDirection.SEND_ONLY),
+    ).sender
 
     override val localSdp: String? get() = connection.localDescription?.description
 
@@ -88,8 +115,19 @@ private class AndroidRtcConnection(
         },
     )
 
+    override fun setScreenEnabled(enabled: Boolean) {
+        screenSender.setTrack(if (enabled) screen else null, /* takeOwnership = */ false)
+        if (!enabled) return
+        val parameters = screenSender.parameters
+        // 文字の判読を優先し、帯域が不足した場合はフレームレートを下げる。
+        parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+        parameters.encodings.forEach { it.maxBitrateBps = MAX_SCREEN_BITRATE }
+        if (!screenSender.setParameters(parameters)) Log.w(TAG, "映像の送信の設定を変更できませんでした")
+    }
+
     override fun close() {
         connection.dispose()
+        screen.dispose()
         microphone.dispose()
         audioSource.dispose()
     }
@@ -137,5 +175,9 @@ private class AndroidRtcConnection(
 
         override fun onCreateSuccess(description: SessionDescription?) = Unit
         override fun onCreateFailure(error: String?) = onSetFailure(error)
+    }
+
+    private companion object {
+        const val MAX_SCREEN_BITRATE = 2_000_000
     }
 }
