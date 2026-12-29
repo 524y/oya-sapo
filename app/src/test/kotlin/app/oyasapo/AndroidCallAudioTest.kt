@@ -221,6 +221,31 @@ class AndroidCallAudioTest {
         assertEquals(AudioManager.MODE_NORMAL, manager.mode)
     }
 
+    /** 電話の開始の通知が、アプリの通話の終了より後に届いた場合も、次の通話で子の声を出力する。 */
+    @Test
+    fun ignoresModeChangeAfterStop() {
+        addSpeaker()
+        start()
+        manager.mode = AudioManager.MODE_IN_CALL
+        audio.stop()
+        // 実際の端末では、アプリが MODE_NORMAL を設定しても、電話の通話中のモードを維持する。
+        changeMode(AudioManager.MODE_IN_CALL)
+        assertFalse(audio.inPhoneCall)
+        assertFalse(muted)
+        changeMode(AudioManager.MODE_NORMAL)
+        start()
+        assertFalse(audio.inPhoneCall)
+        assertFalse(muted)
+        assertTrue(speakerOn)
+    }
+
+    /** 電話の終了を検知した時点で電話がフォーカスを保持している場合は、解放された時点で OS が付与する。 */
+    @Test
+    fun acceptsDelayedFocus() {
+        start()
+        assertTrue(shadowOf(manager).lastAudioFocusRequest.audioFocusRequest.acceptsDelayedFocusGain())
+    }
+
     @Test
     fun reportsSilencedMicrophone() {
         start()

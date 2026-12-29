@@ -32,9 +32,13 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build(),
         )
+        // 電話の終了を検知した直後は、電話がまだフォーカスを保持している場合がある。電話が解放した時点で、OS が付与する。
+        .setAcceptsDelayedFocusGain(true)
+        .setOnAudioFocusChangeListener({}, handler)
         .build()
 
-    private var onChange: () -> Unit = {}
+    /** 通話していない間は null。停止した後に、停止する前の変更の通知が届く場合があるため、null の間は無視する。 */
+    private var onChange: (() -> Unit)? = null
     private var reportedLevel = 0
 
     /** 通話の開始前の音量。調整する前は null。 */
@@ -56,7 +60,7 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
         override fun onChange(selfChange: Boolean) {
             if (level == reportedLevel) return
             reportedLevel = level
-            onChange()
+            onChange?.invoke()
         }
     }
     private val raiseVolume = Runnable {
@@ -69,6 +73,7 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
     /** 電話の通話中などに、OS がマイク入力を無音にしたことを検知する。 */
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            val onChange = onChange ?: return
             // ほかのアプリの録音も通知されるため、WebRTC が使用する入力元だけを対象とする。
             val silenced = configs.any {
                 it.clientAudioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION && it.isClientSilenced
@@ -85,7 +90,7 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
     /** Android 11 以前には、モードの変更の通知がない。 */
     private val checkMode = object : Runnable {
         override fun run() {
-            handleMode(manager.mode)
+            handleMode()
             handler.postDelayed(this, MODE_INTERVAL)
         }
     }
@@ -94,13 +99,14 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
         this.onChange = onChange
         manager.registerAudioRecordingCallback(recordingCallback, handler)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            modeListener = AudioManager.OnModeChangedListener(::handleMode)
+            modeListener = AudioManager.OnModeChangedListener { handleMode() }
                 .also { manager.addOnModeChangedListener(context.mainExecutor, it) }
         } else {
             handler.postDelayed(checkMode, MODE_INTERVAL)
         }
         inPhoneCall = manager.mode == AudioManager.MODE_IN_CALL
-        if (inPhoneCall) muteOutput(true) else activate()
+        muteOutput(inPhoneCall)
+        if (!inPhoneCall) activate()
         reportedLevel = level
         resolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver)
     }
@@ -117,6 +123,7 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
     }
 
     override fun stop() {
+        onChange = null
         handler.removeCallbacks(raiseVolume)
         handler.removeCallbacks(checkMode)
         resolver.unregisterContentObserver(volumeObserver)
@@ -149,9 +156,10 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
         if (previousLevel == null) handler.postDelayed(raiseVolume, SPEAKER_SWITCH_DELAY)
     }
 
-    private fun handleMode(mode: Int) {
+    private fun handleMode() {
+        val onChange = onChange ?: return
         // アプリが設定する MODE_IN_COMMUNICATION と異なり、MODE_IN_CALL は通常の電話だけが使用する。
-        val next = mode == AudioManager.MODE_IN_CALL
+        val next = manager.mode == AudioManager.MODE_IN_CALL
         if (next == inPhoneCall) return
         inPhoneCall = next
         muteOutput(next)
