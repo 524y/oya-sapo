@@ -1,5 +1,6 @@
 import { MAX_NAME_LENGTH } from "@oya-sapo/protocol";
 import type { AuthResult } from "./access.ts";
+import { readDeviceToken } from "./credentials.ts";
 import type { Env } from "./env.ts";
 import { VIEWER_HEADER } from "./family-hub.ts";
 import { errorName, log } from "./log.ts";
@@ -74,13 +75,16 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
     return notFound();
   }
 
+  /** 接続元の IP アドレスごとに、要求の回数を制限する。 */
+  async function isRateLimited(limiter: RateLimit, request: Request): Promise<boolean> {
+    const { success } = await limiter.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
+    return !success;
+  }
+
   async function handleDevice(request: Request, env: Env, url: URL): Promise<Response> {
     if (url.pathname === "/api/device/pair") {
       if (request.method !== "POST") return methodNotAllowed();
-      const { success } = await env.PAIR_RATE_LIMITER.limit({
-        key: request.headers.get("CF-Connecting-IP") ?? "unknown",
-      });
-      if (!success) return failure(429, "rate_limited");
+      if (await isRateLimited(env.PAIR_RATE_LIMITER, request)) return failure(429, "rate_limited");
       const body = await readJson(request);
       const name = readName(body.name);
       if (!name) return failure(400, "invalid_name");
@@ -89,6 +93,12 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
       return paired ? json(paired, 201) : failure(403, "invalid_code");
     }
     if (url.pathname === "/api/device/ws") {
+      // 認証していない要求で Durable Object の利用枠を消費しないように、転送する前に形式と回数を確認する。
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return new Response(null, { status: 426, headers: { ...HEADERS, Upgrade: "websocket" } });
+      }
+      if (!readDeviceToken(request)) return failure(401, "invalid_token");
+      if (await isRateLimited(env.DEVICE_RATE_LIMITER, request)) return failure(429, "rate_limited");
       // 端末トークンは Durable Object が検証する。転送するヘッダーは必要なものだけに限定する。
       const headers = new Headers({
         Upgrade: request.headers.get("Upgrade") ?? "",
