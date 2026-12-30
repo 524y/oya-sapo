@@ -18,6 +18,10 @@ export interface Context {
   rePair: boolean;
   /** 疑似マイクの代わりに、PC のマイクを使用する。 */
   realMic: boolean;
+  /** 3-8 で共有を続ける時間 */
+  minutes: number;
+  /** 端末が adb 経由で接続する、手元のサーバーのポート。実際のサーバーを使用する場合は undefined。 */
+  reversePort: string | undefined;
   /** 使用された映像のコーデック */
   codecs: Set<string>;
   print(message: string): void;
@@ -54,9 +58,9 @@ export async function skipSetup({ device, signal }: Context): Promise<void> {
 }
 
 /** 通話の開始を待つ。失敗した場合は、アプリに表示されている文章を理由に含める。 */
-export async function waitForCall({ device, viewer, signal }: Context): Promise<void> {
+export async function waitForCall({ device, viewer, signal }: Context, timeout = 60_000): Promise<void> {
   try {
-    await viewer.waitForState("音声の接続", 60_000, ({ call }) => call === "通話中");
+    await viewer.waitForState("音声の接続", timeout, ({ call }) => call === "通話中");
   } catch (error) {
     signal.throwIfAborted();
     const shown = (await device.elements()).filter(({ packageName, label }) => packageName === APP && label).map(({ label }) => label);
@@ -101,6 +105,27 @@ export async function checkAudio({ viewer, signal }: Context): Promise<void> {
   const before = await viewer.stats();
   await sleep(3_000, signal);
   if ((await viewer.stats()).audioPackets <= before.audioPackets) throw new Error("親の端末からの音声を受信していません");
+}
+
+/**
+ * 回線を変更した後に、親の端末からの音声を10秒続けて受信するまで待つ。
+ *
+ * @param started 回線を変更した時刻
+ * @returns 回線を変更してから、受信を再開するまでの秒数
+ */
+export async function waitForRecovery({ viewer, signal }: Context, started: number): Promise<number> {
+  let resumed: number | undefined;
+  let { audioPackets } = await viewer.stats();
+  for (;;) {
+    await sleep(1_000, signal);
+    const { call, notice } = await viewer.state();
+    if (call === null) throw new Error(`回線を変更してから${seconds(started)}秒で、通話が終了した。閲覧ページの表示: ${notice ?? "なし"}`);
+    const now = await viewer.stats();
+    if (now.audioPackets <= audioPackets) resumed = undefined;
+    else if (Date.now() - (resumed ??= Date.now()) >= 10_000) return Math.round((resumed - started) / 1000);
+    audioPackets = now.audioPackets;
+    if (Date.now() - started > 120_000) throw new Error("回線を変更してから120秒以内に、音声の受信が再開しませんでした");
+  }
 }
 
 /** 閲覧ページの映像が更新され続け、端末の画面の全体と一致することを確認する。 */
@@ -185,6 +210,7 @@ export async function checkEnding(context: Context, end: () => Promise<string>):
 export async function cleanUp({ device, viewer }: Pick<Context, "device" | "viewer">): Promise<void> {
   await viewer.closePairing().catch(() => {});
   await viewer.idle().catch(() => {});
+  await viewer.useRelay(false).catch(() => {});
   const ended = await waitFor("通話の終了", { timeout: 10_000 }, async () => (await device.activeParts()).length === 0)
     .catch(() => false);
   if (!ended) await device.forceStopApp();

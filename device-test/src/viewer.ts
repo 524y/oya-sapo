@@ -50,6 +50,7 @@ export class Viewer {
   private readonly page: Page;
   private readonly options: ViewerOptions;
   private readonly signal: AbortSignal;
+  private relay = false;
 
   private constructor(context: BrowserContext, page: Page, options: ViewerOptions, signal: AbortSignal) {
     this.context = context;
@@ -110,6 +111,21 @@ export class Viewer {
     await waitFor("閲覧ページへのログイン", { timeout: 600_000, signal: this.signal }, ready);
   }
 
+  async reload(): Promise<void> {
+    await this.page.reload({ waitUntil: "domcontentloaded" });
+    await waitFor("閲覧ページの再読み込み", { timeout: 30_000, signal: this.signal }, () => this.isReady());
+  }
+
+  /** TURN 経由だけで接続するページ(?relay=1)と、通常のページを切り替える。 */
+  async useRelay(relay: boolean): Promise<void> {
+    if (relay === this.relay) return;
+    const url = new URL(this.options.url);
+    if (relay) url.searchParams.set("relay", "1");
+    await this.page.goto(url.href, { waitUntil: "domcontentloaded" });
+    this.relay = relay;
+    await waitFor("閲覧ページ", { timeout: 30_000, signal: this.signal }, () => this.isReady());
+  }
+
   private async isReady(): Promise<boolean> {
     if (new URL(this.page.url()).origin !== new URL(this.options.url).origin) return false;
     // ログインの途中は、ページの移動によって失敗する場合がある。
@@ -149,7 +165,10 @@ export class Viewer {
   async standby(): Promise<void> {
     await this.page.locator("#display-name").fill(VIEWER_NAME);
     await this.page.locator("#start-standby").click();
-    await this.page.locator("#standby-status", { hasText: "待機中" }).waitFor({ timeout: 30_000 });
+    // 端末でアプリを開いている場合は、すぐに通話が始まり、待機中の表示が消える。
+    const waiting = this.page.locator("#standby-status", { hasText: "待機中" });
+    await waitFor("待機の開始", { timeout: 30_000, signal: this.signal }, async () =>
+      (await waiting.isVisible()) || (await this.state()).call !== null);
   }
 
   /** 通話中の場合は終了し、待機中の場合は解除する。 */
@@ -163,6 +182,11 @@ export class Viewer {
 
   async end(): Promise<void> {
     await this.page.locator("#end").click();
+  }
+
+  /** 画面共有の再開を依頼する。 */
+  async requestScreen(): Promise<void> {
+    await this.page.locator("#request-screen").click();
   }
 
   /** 親の端末の音量を変更する。5% 単位で指定する。 */
@@ -210,6 +234,14 @@ export class Viewer {
         audioPackets: audio?.packetsReceived ?? 0,
         route: pair ? (types.includes("relay") ? "relay" : types.join("-")) : undefined,
       };
+    });
+  }
+
+  /** 直前の通話で、サーバーから TURN の情報を受信した場合は true を返す。通話を開始していない場合も true を返す。 */
+  async hasTurn(): Promise<boolean> {
+    return this.page.evaluate(() => {
+      const servers = window.deviceTestConnections.at(-1)?.getConfiguration().iceServers;
+      return servers?.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url))) ?? true;
     });
   }
 

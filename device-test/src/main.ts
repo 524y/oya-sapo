@@ -14,7 +14,8 @@ import { sleep } from "./wait.ts";
 
 const USAGE = `使い方: npm run test:device -- <コマンド> [オプション]
 
-  run <番号>...         確認表(docs/device-test.md)の項目を実行する。1 のように指定すると、段階1のすべての項目を実行する
+  run <番号>...         確認表(docs/device-test.md)の項目を実行する。1 のように指定すると、段階1のすべての項目を実行する。
+                        2-8 は端末を再起動し、3-1 から 3-3 は端末の Wi-Fi と機内モードを切り替える
   ui                    端末の画面の要素を一覧表示する
   tap <文字または ID>   画面の要素をタップする
   screenshot            端末のスクリーンショットを保存する
@@ -30,7 +31,8 @@ run のオプション
   --headless            ブラウザの画面を表示しない
   --real-mic            疑似マイクの代わりに、PC のマイクを使用する
   --grant-permissions   アプリの初期設定の項目を、設定画面を使用せずに adb で許可する(1-1 は未実行になる)
-  --re-pair             登録済みの端末でも 1-2 を実行し、現在の登録を上書きする`;
+  --re-pair             登録済みの端末でも 1-2 を実行し、現在の登録を上書きする
+  --minutes <分>        3-8 で共有を続ける時間(1〜55)。既定は 30`;
 
 async function tap(device: Device, query: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
@@ -60,6 +62,7 @@ async function main(): Promise<void> {
       "real-mic": { type: "boolean", default: false },
       "grant-permissions": { type: "boolean", default: false },
       "re-pair": { type: "boolean", default: false },
+      minutes: { type: "string", default: "30" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -68,6 +71,9 @@ async function main(): Promise<void> {
     throw new Error(`コマンドが正しくありません: ${command}\n\n${USAGE}`);
   }
   if (command !== "run" && rest.length !== (command === "tap" ? 1 : 0)) throw new Error(`引数が正しくありません。\n\n${USAGE}`);
+  const minutes = Number(options.minutes);
+  // 60分が経過すると、閲覧ページに継続の確認が表示される。
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 55) throw new Error("--minutes には、1 から 55 までの整数を指定してください。");
   const items = command === "run" ? selectItems(rest) : [];
 
   const exec = createExec(await findAdb());
@@ -77,7 +83,7 @@ async function main(): Promise<void> {
     case "run": {
       const succeeded = await run(exec, serial, items, {
         url: options.url, browser: options.browser, headless: options.headless, realMic: options["real-mic"],
-        grantPermissions: options["grant-permissions"], rePair: options["re-pair"],
+        grantPermissions: options["grant-permissions"], rePair: options["re-pair"], minutes,
       });
       if (!succeeded) process.exitCode = 1;
       return;

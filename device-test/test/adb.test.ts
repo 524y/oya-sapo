@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createExec, selectDevice } from "../src/adb.ts";
-import { Device } from "../src/device.ts";
+import { Device, parseNetwork } from "../src/device.ts";
 import { filterAppLog } from "../src/log.ts";
 
 const HEADER = "List of devices attached\n";
@@ -101,5 +101,21 @@ describe("アプリのログ", () => {
     const { text } = filterAppLog(secrets.map((value) => `12-30 10:00:00.000  7956  7991 I oya-sapo: ${value}`).join("\n"));
     expect(text).not.toMatch(/ice-pwd|192\.168|Bearer|q7Zk|1234/);
     expect(text.split("\n")).toHaveLength(5);
+  });
+});
+
+describe("使用中の回線", () => {
+  const agents = [
+    "    NetworkAgentInfo{ ni{[type: WIFI[]]}  network{100}  nc{[ Transports: WIFI Capabilities: INTERNET]}",
+    "    NetworkAgentInfo{network{101}  ni{MOBILE[LTE] CONNECTED}  nc{[ Transports: CELLULAR Capabilities: INTERNET]}",
+  ].join("\n");
+
+  it("インターネットの接続に使用している回線の種類を返す", () => {
+    expect(parseNetwork(`Active default network: 100\n${agents}`)).toBe("WIFI");
+    expect(parseNetwork(`Active default network: 101\n${agents}`)).toBe("CELLULAR");
+  });
+
+  it("接続していない場合は undefined を返す", () => {
+    expect(parseNetwork(`Active default network: none\n${agents}`)).toBeUndefined();
   });
 });
