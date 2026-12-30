@@ -25,7 +25,7 @@
 | コマンド | 対象 | 結果 |
 |---|---|---|
 | `./gradlew test lint assembleDebug` | Android の単体テスト(`:call` 169件、`:app` 141件)、lint、ビルド | 成功 |
-| `npm run typecheck`、`npm test` | プロトコル、Worker、閲覧ページ、実機の試験スクリプトの単体テスト(247件) | 成功 |
+| `npm run typecheck`、`npm test` | プロトコル、Worker、閲覧ページ、実機の試験スクリプトの単体テスト(248件) | 成功 |
 | `npm run test:e2e -- --trace off` | 閲覧ページと、親役のテストページの接続(26件) | 成功 |
 | `npm run test:android-e2e` | 親アプリの通話の処理と、実際の Worker、閲覧ページの接続(17件) | 成功 |
 
@@ -35,9 +35,8 @@
 
 ### 所有者が行う作業
 
-1. [device-test.md](device-test.md) の段階1を行う。Cloudflare の設定は不要で、手元の PC と Android 端末で確認できる。
-2. [setup.md](setup.md) に沿って、Cloudflare の設定、署名鍵の作成、配布用の APK の作成を行う。
-3. [device-test.md](device-test.md) の段階2と段階3を行い、結果を記入する。
+1. [setup.md](setup.md) に沿って、Cloudflare の設定、署名鍵の作成、配布用の APK の作成を行う。
+2. [device-test.md](device-test.md) の段階2と段階3を行い、結果を記入する。
 
 ### 実機で問題が見つかった場合
 
@@ -55,8 +54,8 @@ docs/handoff.md を読んで、実機確認で見つかった次の問題を修�
 
 | 端末 | OS | 状態 |
 |---|---|---|
-| AQUOS sense4(SH-M15) | Android 12 | 段階1は、1-7、1-9、1-10 を除いて成功 |
-| moto g66j 5G | Android 16(API 36、2026年9月のセキュリティ更新) | PC に接続済み。確認は未実施 |
+| AQUOS sense4(SH-M15) | Android 12 | 段階1はすべて成功。段階2と段階3は未実施 |
+| moto g66j 5G | Android 16(API 36、2026年9月のセキュリティ更新) | 段階1はすべて成功。段階2と段階3は未実施 |
 
 moto g66j 5G では、画面のロックで共有が停止することと、制限付き設定の解除が必要になる場合があることを、[device-test.md](device-test.md) の段階2と段階3で確認する。省電力機能などのメーカー独自の設定が、背面での通話に影響しないかも確認する。
 
