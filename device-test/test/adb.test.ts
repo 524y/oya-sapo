@@ -77,6 +77,21 @@ describe("アプリのログ", () => {
     expect(text.split("\n")).toHaveLength(5);
   });
 
+  it("OS がアプリを応答なしと判断した場合は、異常終了として扱う", () => {
+    const hang = (app: string) => [
+      `12-30 01:04:26.876   545   560 E ActivityManager: ANR in ${app} (com.android.launcher3/.Launcher)`,
+      "12-30 01:04:26.876   545   560 E ActivityManager: PID: 3921",
+      "12-30 01:04:26.876   545   560 E ActivityManager: Reason: Input dispatching timed out",
+      "12-30 01:04:26.876   545   560 E ActivityManager: Load: 4.7 / 3.1 / 1.8",
+    ].join("\n");
+    const { text, crashed } = filterAppLog(hang("app.oyasapo"));
+    expect(crashed).toBe(true);
+    expect(text.split("\n").map((line) => line.split("ActivityManager: ")[1]?.split(":")[0])).toEqual([
+      "ANR in app.oyasapo (com.android.launcher3/.Launcher)", "Reason",
+    ]);
+    expect(filterAppLog(hang("com.example"))).toEqual({ text: "", crashed: false });
+  });
+
   it("指定した時刻より前の行だけを取り出す", () => {
     expect(filterAppLog(LOG, "12-30 10:00:02.000")).toMatchObject({ crashed: false, text: expect.stringMatching(/^.*CONNECTED$/) });
   });

@@ -86,7 +86,7 @@ export async function run(exec: Exec, serial: string, items: readonly Item[], op
       await cleanUp({ device: restorer, viewer }).catch((error: Error) => print(`通話を終了できませんでした: ${error.message}`));
       if (await log.collect(item.id)) {
         result.status = "失敗";
-        result.notes.push("アプリが異常終了した(app.log を参照)");
+        result.notes.push("アプリが異常終了したか、応答しない状態になった(app.log を参照)");
       }
       results.push(result);
       print(`${item.id} ${result.status}\n${result.notes.map((note) => `    ${note}`).join("\n")}`);
@@ -127,6 +127,8 @@ async function prepare(context: Context, options: RunOptions): Promise<void> {
   await viewer.open(askHuman);
   // 項目と項目の間に、画面がロックされないようにする。
   await settings.change("stayAwake", "7");
+  // uiautomator は、終了時に画面の向きの設定を書き込む。
+  await settings.protect("rotation");
   await unlock(context);
   if (options.grantPermissions) {
     await device.grantPermissions(sdk);

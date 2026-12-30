@@ -63,15 +63,16 @@ export class Device {
   async elements(): Promise<UiElement[]> {
     const file = "/data/local/tmp/oya-sapo-ui.xml";
     // 画面が動いている間は失敗する場合がある。
+    let output = "";
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const xml = await this.shell(
-        `rm -f ${file}; uiautomator dump --windows ${file} >/dev/null 2>&1; cat ${file} 2>/dev/null; rm -f ${file}`,
+      output = await this.shell(
+        `rm -f ${file}; uiautomator dump --windows ${file} 2>&1; cat ${file} 2>/dev/null; rm -f ${file}`,
         180_000,
       );
-      if (xml.includes("<hierarchy")) return parseUi(xml);
+      if (output.includes("<hierarchy")) return parseUi(output);
       await sleep(1_000, this.signal);
     }
-    throw new Error("端末の画面の要素を取得できませんでした");
+    throw new Error(`端末の画面の要素を取得できませんでした: ${output.split("\n")[0]?.slice(0, 200)}`);
   }
 
   async waitForElement(
@@ -85,9 +86,10 @@ export class Device {
     await this.shell(`input tap ${x} ${y}`);
   }
 
+  /** 端末の設定で、長押しと判定する時間を1.5秒まで延長できるため、それより長く押す。 */
   async longPress({ bounds }: UiElement): Promise<void> {
     const { x, y } = center(bounds);
-    await this.shell(`input swipe ${x} ${y} ${x} ${y} 1500`);
+    await this.shell(`input swipe ${x} ${y} ${x} ${y} 3000`);
   }
 
   /** 入力できる文字は、半角の英数字とハイフンだけである。 */

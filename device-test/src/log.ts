@@ -2,7 +2,7 @@ import { maskSecrets } from "./mask.ts";
 import { APP } from "./ui.ts";
 
 /** 端末から取得するログの条件。異常終了のログにはほかのアプリの内容も含まれるため、filterAppLog で除外する。 */
-export const LOG_FILTER = "-s oya-sapo:V AndroidRuntime:E DEBUG:F";
+export const LOG_FILTER = "-s oya-sapo:V AndroidRuntime:E DEBUG:F ActivityManager:E";
 
 /**
  * logcat -v threadtime の出力から、アプリのログと、アプリの異常終了の内容だけを取り出す。
@@ -21,10 +21,14 @@ export function filterAppLog(output: string, until?: string): { text: string; cr
         (message.startsWith(`Process: ${APP},`) || message.includes(`>>> ${APP} <<<`)))
       .map(({ pid }) => pid),
   );
+  // 応答しないアプリを OS が終了した場合は、「ANR in」の数行後に理由が出力される。
+  const hangs = new Set(lines.flatMap(({ tag, message }, index) =>
+    tag !== "ActivityManager" || !message.startsWith(`ANR in ${APP}`) ? []
+      : [lines[index]!, ...lines.slice(index, index + 5).filter((next) => next.tag === tag && next.message.startsWith("Reason:"))]));
   return {
     text: maskSecrets(
-      lines.filter(({ tag, pid }) => tag === "oya-sapo" || crashes.has(pid)).map(({ line }) => line).join("\n"),
+      lines.filter((entry) => entry.tag === "oya-sapo" || crashes.has(entry.pid) || hangs.has(entry)).map(({ line }) => line).join("\n"),
     ),
-    crashed: crashes.size > 0,
+    crashed: crashes.size > 0 || hangs.size > 0,
   };
 }

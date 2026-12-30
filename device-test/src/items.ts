@@ -75,7 +75,8 @@ async function pair(context: Context): Promise<Outcome> {
   await device.type(code);
   await device.hideKeyboard();
   await device.tap((await input()).name);
-  await device.type((await device.info()).name.replace(/[^A-Za-z0-9]+/g, "-"));
+  const typed = (await device.info()).name.replace(/[^A-Za-z0-9]+/g, "-");
+  await device.type(typed);
   await device.hideKeyboard();
   const entered = await input();
   if (entered.code.label.replace(/\D/g, "") !== code) throw new Error("ペアリングコードを正しく入力できませんでした");
@@ -89,7 +90,10 @@ async function pair(context: Context): Promise<Outcome> {
     throw new Error(`閲覧ページに、入力した端末名が表示されません: 入力 ${name}、表示 ${message}`);
   }
   await waitFor("アプリの登録の画面が閉じること", { timeout: 20_000, signal }, async () => !(await device.elements()).some(isEditText));
-  return success(`閲覧ページの一覧に「${name}」が表示された`);
+  return success(
+    `閲覧ページの一覧に「${name}」が表示された`,
+    ...(name === typed ? [] : [`端末名は、adb で入力した「${typed}」と異なる。端末のキーボードによる変換、または入力の遅れが考えられる`]),
+  );
 }
 
 async function connectAutomatically(context: Context): Promise<Outcome> {

@@ -106,6 +106,7 @@ export async function checkAudio({ viewer, signal }: Context): Promise<void> {
 /** 閲覧ページの映像が更新され続け、端末の画面の全体と一致することを確認する。 */
 export async function checkVideo({ device, viewer, codecs, signal }: Context, place: string): Promise<string> {
   let result = { matches: false, difference: 0, missing: 0 };
+  let updated = false;
   for (let attempt = 1; attempt <= 5; attempt++) {
     const before = await viewer.stats();
     const screen = await device.screenshot();
@@ -114,7 +115,12 @@ export async function checkVideo({ device, viewer, codecs, signal }: Context, pl
     const { codec, width, height, frames } = await viewer.stats();
     if (codec) codecs.add(codec);
     result = compareFrames(await viewer.grid(screen), await viewer.grid());
-    if (result.matches && frames > before.frames) return `${place}: ${width}x${height}、${codec}、端末の画面との明るさの差 ${result.difference.toFixed(1)}(0〜255)`;
+    updated = frames > before.frames;
+    if (result.matches && updated) return `${place}: ${width}x${height}、${codec}、端末の画面との明るさの差 ${result.difference.toFixed(1)}(0〜255)`;
+  }
+  if (!updated) {
+    const { call, screenOff, notice } = await viewer.state();
+    throw new Error(`閲覧ページの映像が更新されていません: ${place}。閲覧ページの表示: ${[call, screenOff, notice].filter(Boolean).join(" / ") || "なし"}`);
   }
   throw new Error(
     `閲覧ページの映像が、端末の画面と一致しません: ${place}(明るさの差 ${result.difference.toFixed(1)}、黒い部分 ${(result.missing * 100).toFixed(1)}%)`,
