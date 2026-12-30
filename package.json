@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.19.0" },
-  "workspaces": ["protocol", "worker", "web"],
+  "workspaces": ["protocol", "worker", "web", "device-test"],
   "scripts": {
     "build": "npm run build -w web",
     "deploy": "npm run deploy -w worker",
@@ -11,6 +11,7 @@
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run build && npm run build:dev -w web && npm test --workspaces",
     "test:e2e": "npm run test:e2e -w web --",
-    "test:android-e2e": "vite build web --mode dev --outDir ../call/build/e2e/web && ./gradlew -q :call:installE2e && tsc -p call/e2e && playwright test --config call/e2e/playwright.config.ts"
+    "test:android-e2e": "vite build web --mode dev --outDir ../call/build/e2e/web && ./gradlew -q :call:installE2e && tsc -p call/e2e && playwright test --config call/e2e/playwright.config.ts",
+    "test:device": "node device-test/src/main.ts"
   }
 }
