@@ -179,7 +179,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 2. 手順7で控えた SHA-256 フィンガープリントを入力する。状態が **In review** になる。
 3. 所有の証明を求められた場合は、表示された文字列をファイルに保存し、署名した APK をアップロードする。
    - 文字列を保存するファイルの名前と場所は、画面の指示に従う。APK の assets ディレクトリに含める必要があるため、このリポジトリでは `app/src/main/assets/` に作成する。
-   - APK は手順9の1から5で作成する。手順2で控えたホスト名が必要になる。
+   - APK は手順9で作成する。手順2で控えたホスト名が必要になる。
 4. 状態が **Registered** になり、メールで通知されるのを待つ。
 
 一度も配布していないパッケージ名を、所有の証明なしで登録できるかは確認できていません。
@@ -194,7 +194,30 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 ## 9. 配布用の APK を作成する
 
-この手順は、署名鍵を保管している PC で行います。必要な開発環境は [README.md](../README.md) を参照してください。
+APK は、GitHub Actions または署名鍵を保管している PC で作成します。どちらの場合も、2回目以降の配布では、`app/build.gradle.kts` の `versionCode` を1つ増やし、`versionName` を変更します。`versionCode` が前回以下の場合は、端末での更新に失敗します。
+
+### GitHub Actions で作成する
+
+最初に1回だけ、署名鍵を保管している PC で次のコマンドを1つずつ実行し、リポジトリの Secrets に登録します。2つ目のコマンドでは、手順7のパスワードの入力を求められます。
+
+```bash
+base64 -w0 ~/keys/oya-sapo/oyasapo-release.jks | gh secret set OYASAPO_KEYSTORE_BASE64 --repo 524y/oya-sapo
+```
+
+```bash
+gh secret set OYASAPO_KEYSTORE_PASSWORD --repo 524y/oya-sapo
+```
+
+APK の作成は、毎回次の手順で行います。
+
+1. GitHub のリポジトリで **Actions** > **配布用の APK** を開き、**Run workflow** を選択する。ブランチは `main` とする。
+2. 完了した実行の画面を開き、**Artifacts** の `oya-sapo-<versionName>-<versionCode>` をダウンロードする。APK を含む ZIP が保存される。保存期間は30日である。
+
+署名が手順7のフィンガープリントと一致しない場合は、実行が失敗します。サーバーの URL とフィンガープリントは、`.github/workflows/release-apk.yml` に記載しています。リポジトリは非公開のため、ZIP のダウンロードには GitHub へのログインが必要です。親の端末には、Google ドライブなどで送ります。
+
+### PC で作成する
+
+必要な開発環境は [README.md](../README.md) を参照してください。
 
 1. リポジトリ直下の `local.properties` に次の内容を追加する。このファイルは `.gitignore` の対象に含まれている。`<ホスト名>` は、手順2で控えたホスト名に置き換える。Windows の場合も、パスの区切りには `/` を使用する。
 
@@ -214,22 +237,23 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
    | `oyasapo.keystorePassword` | `OYASAPO_KEYSTORE_PASSWORD` |
    | `oyasapo.keyAlias` | `OYASAPO_KEY_ALIAS` |
 
-2. 2回目以降の配布では、`app/build.gradle.kts` の `versionCode` を1つ増やし、`versionName` を変更する。`versionCode` が前回以下の場合は、端末での更新に失敗する。
-3. APK を作成する。Windows では `gradlew.bat` を使用する。
+2. APK を作成する。Windows では `gradlew.bat` を使用する。
 
    ```bash
    ./gradlew assembleRelease
    ```
 
-4. `app/build/outputs/apk/release/app-release.apk` が作成されたことを確認する。`app-release-unsigned.apk` が作成された場合は、署名鍵の設定が読み込まれていない。
-5. 署名を確認する。`apksigner` は、Android SDK の `build-tools/<バージョン>/` にある。表示される SHA-256 の値が、手順7で控えた値と一致することを確認する(区切りの `:` と大文字・小文字の違いは無視する)。
+3. `app/build/outputs/apk/release/app-release.apk` が作成されたことを確認する。`app-release-unsigned.apk` が作成された場合は、署名鍵の設定が読み込まれていない。
+4. 署名を確認する。`apksigner` は、Android SDK の `build-tools/<バージョン>/` にある。表示される SHA-256 の値が、手順7で控えた値と一致することを確認する(区切りの `:` と大文字・小文字の違いは無視する)。
 
    ```bash
    apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
    ```
 
-6. APK を親の端末に送り(Quick Share、Google ドライブなど)、端末でファイルを開いてインストールする。提供元不明のアプリに関する確認が表示された場合は、使用したアプリからのインストールを許可する。
-7. アプリを開き、「はじめの設定」の案内に沿って、次の項目を設定する。設定画面で変更した後に戻るボタンでアプリに戻ると、次の項目に進む。
+### 親の端末にインストールする
+
+1. APK または ZIP を親の端末に送る(Quick Share、Google ドライブなど)。ZIP の場合は、端末の「Files」アプリで開いて展開し、中の APK を開いてインストールする。提供元不明のアプリに関する確認が表示された場合は、使用したアプリからのインストールを許可する。
+2. アプリを開き、「はじめの設定」の案内に沿って、次の項目を設定する。設定画面で変更した後に戻るボタンでアプリに戻ると、次の項目に進む。
 
    | 項目 | 操作 |
    |---|---|
@@ -241,9 +265,9 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
    Android 15 以降で「他のアプリの上に重ねて表示」をオンにできない場合は、案内の「アプリ情報を開く」を押し、右上の「︙」から「制限付き設定を許可」を選択した後に、もう一度オンにする。
 
    マイク以外の項目は「あとで設定する」で後回しにできる。残っている項目は、閲覧ページの端末の一覧に表示される。
-8. 閲覧ページの「端末を追加」で発行したコードと、端末名を入力する。
-9. 閲覧ページで「待機する」を押し、親の端末でアプリを開く。画面共有の確認画面で「開始」(Android のバージョンによっては「今すぐ開始」または「画面を共有」)を押し、双方の声が届くことと、親の端末の画面が閲覧ページに表示されることを確認する。
-10. 親の端末の通知の一覧を開いて通話中の通知の「通話終了」を押すか、閲覧ページの「終了」を押して、通話を終了する。通知を許可していない場合は、アプリを開いて「終了」を押す。
+3. 閲覧ページの「端末を追加」で発行したコードと、端末名を入力する。
+4. 閲覧ページで「待機する」を押し、親の端末でアプリを開く。画面共有の確認画面で「開始」(Android のバージョンによっては「今すぐ開始」または「画面を共有」)を押し、双方の声が届くことと、親の端末の画面が閲覧ページに表示されることを確認する。
+5. 親の端末の通知の一覧を開いて通話中の通知の「通話終了」を押すか、閲覧ページの「終了」を押して、通話を終了する。通知を許可していない場合は、アプリを開いて「終了」を押す。
 
 端末を登録し直す場合と、残っている設定を行う場合は、アプリの状態の画面を長押しして設定を開きます。
 
