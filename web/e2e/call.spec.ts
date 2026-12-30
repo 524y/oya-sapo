@@ -22,6 +22,15 @@ test("待機 → 自動接続 → 音声と映像の送受信 → 終了", async
   await expect(viewer.locator("#screen-off")).toBeHidden();
   await Promise.all([expectAudio(viewer), expectAudio(parent)]);
 
+  // 横長のウィンドウでは、相手の画面を高さいっぱいに表示し、操作を右側にまとめる。
+  await viewer.setViewportSize({ width: 1152, height: 667 });
+  expect(await viewer.locator(".stage").boundingBox()).toEqual({ x: 0, y: 0, width: 912, height: 667 });
+  expect(await viewer.evaluate(() => document.documentElement.scrollHeight)).toBe(667);
+  // 縦長のウィンドウでは、相手の画面を幅いっぱいに表示する。
+  await viewer.setViewportSize({ width: 390, height: 844 });
+  expect((await viewer.locator(".stage").boundingBox())!.width).toBe(390);
+  await expect(viewer.getByRole("button", { name: "終了" })).toBeInViewport({ ratio: 1 });
+
   await viewer.getByRole("button", { name: "終了" }).click();
   await expect(viewer.getByText("通話を終了しました。")).toBeVisible();
   await expect(parent.locator("#end-reason")).toHaveText("ended_by_viewer");
