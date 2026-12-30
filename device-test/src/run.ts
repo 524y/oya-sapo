@@ -20,6 +20,7 @@ export interface RunOptions {
   realMic: boolean;
   grantPermissions: boolean;
   rePair: boolean;
+  minutes: number;
 }
 
 const print = (message: string) =>
@@ -49,7 +50,8 @@ export async function run(exec: Exec, serial: string, items: readonly Item[], op
   const appVersion = await device.appVersion();
   if (!appVersion) throw new Error("アプリがインストールされていません。docs/device-test.md の準備に沿ってインストールしてください。");
   const url = new URL(options.url);
-  if (url.hostname === "localhost") await device.reverse(url.port || "80");
+  const reversePort = url.hostname === "localhost" ? url.port || "80" : undefined;
+  if (reversePort) await device.reverse(reversePort);
 
   const volume = await device.speakerCallVolume().catch(() => undefined);
 
@@ -62,6 +64,7 @@ export async function run(exec: Exec, serial: string, items: readonly Item[], op
   const context: Context = {
     device, viewer, settings, sdk, signal, codecs, print,
     permissionsGranted: options.grantPermissions, rePair: options.rePair, realMic: options.realMic,
+    minutes: options.minutes, reversePort,
     askHuman: (instruction) => print(`【人の操作】${instruction}`),
     resultPath: (file) => join(directory, file),
   };

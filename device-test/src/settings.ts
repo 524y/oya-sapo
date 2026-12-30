@@ -77,6 +77,10 @@ export class SettingsKeeper {
     return this.changes.length;
   }
 
+  async read(key: SettingKey): Promise<string> {
+    return SETTINGS[key].read(this.device);
+  }
+
   async change(key: SettingKey, value: string): Promise<void> {
     this.signal?.throwIfAborted();
     const original = await SETTINGS[key].read(this.device);

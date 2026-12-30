@@ -3,6 +3,14 @@ import { filterAppLog, LOG_FILTER } from "./log.ts";
 import { APP, center, parseUi, type UiElement } from "./ui.ts";
 import { sleep, waitFor } from "./wait.ts";
 
+/** dumpsys connectivity の出力から、使用中の回線の種類を取得する。VPN の使用中は「WIFI|VPN」などになる。 */
+export function parseNetwork(output: string): string | undefined {
+  const id = /Active default network: (\d+)/.exec(output)?.[1];
+  if (!id) return undefined;
+  const agent = output.split("\n").find((line) => line.includes("NetworkAgentInfo{") && line.includes(`network{${id}}`));
+  return / Transports: (\S+)/.exec(agent ?? "")?.[1] ?? "不明";
+}
+
 /** 端末の状態の確認と操作。固定の座標を使用せず、画面の要素を検索して操作する。 */
 export class Device {
   readonly serial: string;
@@ -19,6 +27,10 @@ export class Device {
   /** Wi-Fi 経由の adb では、回線を切断すると端末を操作できなくなり、設定を元に戻せない。 */
   get isUsb(): boolean {
     return !/:\d+$|_adb-tls-connect/.test(this.serial);
+  }
+
+  get isEmulator(): boolean {
+    return this.serial.startsWith("emulator-");
   }
 
   private async adb(args: string[], timeout?: number): Promise<Buffer> {
@@ -222,9 +234,9 @@ export class Device {
 
   // --- 回線 ---
 
-  /** インターネットの接続に使用している回線の番号。接続していない場合は undefined。 */
-  async defaultNetwork(): Promise<string | undefined> {
-    return /Active default network: (\d+)/.exec(await this.shell("dumpsys connectivity"))?.[1];
+  /** インターネットの接続に使用している回線の種類(WIFI、CELLULAR など)。接続していない場合は undefined。 */
+  async network(): Promise<string | undefined> {
+    return parseNetwork(await this.shell("dumpsys connectivity"));
   }
 
   // --- 再起動 ---

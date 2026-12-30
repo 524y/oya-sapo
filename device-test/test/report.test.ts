@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { compareFrames } from "../src/frame.ts";
 import { selectItems } from "../src/items.ts";
@@ -8,7 +9,12 @@ describe("項目の指定", () => {
 
   it("段階または番号で指定し、確認表の順序で1回ずつ実行する", () => {
     expect(ids("1")).toEqual(["1-1", "1-2", "1-3", "1-4", "1-5", "1-6", "1-7", "1-8", "1-9", "1-10", "1-11"]);
-    expect(ids("1-10", "1-1", "1-10")).toEqual(["1-1", "1-10"]);
+    expect(ids("3-1", "1-10", "1-1", "1-10")).toEqual(["1-1", "1-10", "3-1"]);
+  });
+
+  it("確認表のすべての項目を、同じ順序で指定できる", async () => {
+    const table = await readFile(new URL("../../docs/device-test.md", import.meta.url), "utf8");
+    expect(ids("1", "2", "3")).toEqual([...table.matchAll(/^\| (\d-\d+) \| /gm)].map(([, id]) => id));
   });
 
   it("番号の指定がない場合と、番号が正しくない場合は実行しない", () => {
