@@ -85,26 +85,27 @@ export function findConsentButton(
   return buttons.length === 1 ? buttons[0] : undefined;
 }
 
+/** 1件の通知の内容の全体を示す ID。標準の通知のレイアウトで使用される。 */
+const NOTIFICATION = "android:id/status_bar_latest_event_content";
+
 /** 通話用の通知(CallStyle)の、終了ボタンの名前。OS が決める。 */
 const END_BUTTONS = ["通話終了", "電話を切る", "Hang up"];
 
 /**
- * 通知の一覧から、アプリの通話中の通知のボタンを返す。ほかのアプリの通知のボタンは返さない。
+ * 通知の一覧から、アプリの通話中の通知のボタンを返す。題名が一致する通知が1件に決まらない場合は、
+ * ほかのアプリの通知を操作しないように、undefined を返す。
  *
- * @param name 通知に表示される子の名前
+ * @param title 通知の題名
  * @returns end は終了のボタン。通知が折りたたまれているために表示されていない場合は、expand で展開できる。
  */
 export function findCallNotification(
-  elements: readonly UiElement[], name: string,
+  elements: readonly UiElement[], title: string,
 ): { end: UiElement | undefined; expand: UiElement | undefined; labels: string[] } | undefined {
-  const rows = elements
-    .filter(({ id }) => id === "com.android.systemui:id/expandableNotificationRow")
-    .map((row) => elements.filter((element) => element !== row && contains(row.bounds, element.bounds)))
-    .filter((row) => row.some(({ label }) => label.includes(name)))
-    .sort((a, b) => a.length - b.length);
-  // 通知がまとめられている場合は、内側の通知を使用する。
-  const row = rows[0];
-  if (!row) return undefined;
+  const [row, ...others] = elements
+    .filter(({ id }) => id === NOTIFICATION)
+    .map(({ bounds }) => elements.filter((element) => contains(bounds, element.bounds)))
+    .filter((notification) => notification.some(({ label }) => label === title));
+  if (!row || others.length > 0) return undefined;
   const names = END_BUTTONS.map((label) => label.toLowerCase());
   const buttons = row.filter(({ label, className }) => className.endsWith("Button") && names.includes(label.toLowerCase()));
   return {

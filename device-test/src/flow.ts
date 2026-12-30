@@ -132,7 +132,7 @@ export async function findEndButton({ device, signal }: Context): Promise<{ end:
   await device.openNotifications();
   let expanded = false;
   return waitFor("通話中の通知の終了ボタン", { timeout: 20_000, signal }, async () => {
-    const notification = findCallNotification(await device.elements(), VIEWER_NAME);
+    const notification = findCallNotification(await device.elements(), `${VIEWER_NAME}さん`);
     if (notification?.end) return { end: notification.end, labels: notification.labels };
     if (notification?.expand && !expanded) {
       expanded = true;
