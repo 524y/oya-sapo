@@ -6,7 +6,7 @@
 
 | 順序 | 作業 | 取得する値 |
 |---|---|---|
-| 1 | TURN key を作成する | `TURN_KEY_ID`、`TURN_KEY_API_TOKEN` |
+| 1 | (任意)TURN key を作成する | `TURN_KEY_ID`、`TURN_KEY_API_TOKEN` |
 | 2 | Workers Builds で GitHub リポジトリを連携し、初回のデプロイを行う | 閲覧ページのホスト名 |
 | 3 | Zero Trust を有効にし、ログイン方法を設定する | `ACCESS_TEAM_DOMAIN` |
 | 4 | Access の application と Public path override を設定する | `ACCESS_AUD` |
@@ -22,7 +22,11 @@
 
 作業の前に、Cloudflare アカウントの2要素認証を有効にしてください。
 
-## 1. TURN key を作成する
+## 1. (任意)TURN key を作成する
+
+TURN は、親の端末と閲覧ページが直接通信できない場合に、通信を中継する。省略しても、直接通信できる回線の組み合わせでは通話できる。モバイル回線や一部の Wi-Fi では、直接通信できずに接続に失敗する場合がある。[device-test.md](device-test.md) の 2-2 と 3-1 の結果を確認してから、後で追加することもできる。
+
+省略する場合は、手順2に進む。
 
 1. [Cloudflare のダッシュボード](https://dash.cloudflare.com/)で **Realtime** > **TURN Server** を開く。
 2. TURN key を作成する。名前は `oya-sapo` とする。
@@ -103,7 +107,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 ## 5. Worker の secret を登録する
 
-**Workers & Pages** > `oya-sapo` > **Settings** > **Variables and Secrets** で **Add** を選択し、次の4件を登録して **Deploy** を選択します。種類はすべて **Secret** とします。種類を Text にすると、次回のデプロイで削除されます。
+**Workers & Pages** > `oya-sapo` > **Settings** > **Variables and Secrets** で **Add** を選択し、次の項目を登録して **Deploy** を選択します。手順1を省略した場合は、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` の2件だけを登録します。種類はすべて **Secret** とします。種類を Text にすると、次回のデプロイで削除されます。
 
 | Variable name | 値 |
 |---|---|
@@ -137,7 +141,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 | 「端末の一覧を取得できませんでした」と表示され、Worker のログに `access_verification_failed` がある | `ACCESS_TEAM_DOMAIN` の値から、ログインを検証するための公開鍵を取得できない。値が `https://` で始まることと、チーム名が手順3で決めた名前と一致することを確認する。`errorName` が `TypeError` の場合は、`https://` が付いていない可能性が高い |
 | ログインした直後に「ログインの有効期限が切れました」と表示される | `ACCESS_AUD` の値が誤っているか、`ACCESS_TEAM_DOMAIN` に別のチームの名前を指定している。この場合も、Worker のログに `access_verification_failed` が記録される。application を作り直した場合は AUD Tag も変わる |
 | 「サーバーに接続しています」から変わらない | Worker 単位の Access が有効になっている可能性がある。Worker の **Access** タブで無効にし、手順4のホスト名単位の設定だけを使用する |
-| 通話中に「中継サーバーを使用できません」と表示される | Worker のログの `turn_unavailable` を確認する。`status` が 401 または 403 の場合は、`TURN_KEY_ID` と `TURN_KEY_API_TOKEN` の組み合わせが誤っている |
+| 接続中に「中継サーバーを使用できません」と表示される | 手順1を省略した場合は、接続が完了するまで表示される。省略していない場合は、Worker のログの `turn_unavailable` を確認する。`status` が 401 または 403 の場合は、`TURN_KEY_ID` と `TURN_KEY_API_TOKEN` の組み合わせが誤っている |
 | ビルドが Worker 名の不一致で失敗する | ダッシュボードの Worker 名を `oya-sapo` にする |
 
 ログは、Worker の **Observability** で確認できます。トークン、ペアリングコード、SDP、ICE candidate は記録されません。

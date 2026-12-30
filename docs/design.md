@@ -632,7 +632,7 @@ CI は設定していないため、自動テストは開発環境で手動で�
 
 ### 利用者(リポジトリの所有者)が行う設定
 
-1. Cloudflare のダッシュボードで TURN key を作成し、Worker の secret に登録する。
+1. (任意)Cloudflare のダッシュボードで TURN key を作成し、Worker の secret に登録する。登録しない場合は STUN だけで接続し、直接通信できない回線の組み合わせでは接続に失敗する。
 2. Zero Trust を有効にし、Access の application と Public path override を設定する。
 3. Workers Builds で GitHub リポジトリを連携する。
 4. Android の署名鍵を作成し、保管する。
