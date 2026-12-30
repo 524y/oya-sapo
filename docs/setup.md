@@ -1,6 +1,6 @@
 # Cloudflare と Android アプリの設定手順
 
-リポジトリの所有者が行う手順です。手順1から8は、最初に1回だけ行います。画面の名称は、2026年12月時点の Cloudflare と Google の公式ドキュメントに基づきます。実際の画面では未確認です。
+リポジトリの所有者が行う手順です。手順1から8は、最初に1回だけ行います。画面の名称は、手順2から6は2026年12月に実際の画面で確認しました。手順1と、手順7以降の Google の画面は、公式ドキュメントに基づくもので、実際の画面では未確認です。
 
 ## 作業の全体像
 
@@ -37,21 +37,23 @@ TURN は、親の端末と閲覧ページが直接通信できない場合に、
 先に、作業ブランチを `main` へマージしておきます。
 
 1. **Workers & Pages** を開き、**Create application** を選択する。
-2. **GitHub** を選択し、Cloudflare Workers & Pages の GitHub App に `oya-sapo` リポジトリだけへのアクセスを許可する。
-3. リポジトリを選択し、次のとおり設定する。
+2. **Continue with GitHub** を選択し、Cloudflare Workers & Pages の GitHub App に `oya-sapo` リポジトリだけへのアクセスを許可する。
+3. リポジトリを選択して **Next** を選択し、次のとおり設定する。**Path**、API token、変数は **Advanced settings** の中にある。
 
    | 項目 | 値 |
    |---|---|
-   | Worker の名前 | `oya-sapo`(`worker/wrangler.jsonc` の `name` と一致させる) |
-   | Git branch | `main` |
-   | Root directory | `worker` |
-   | Build command | `cd .. && npm ci && npm run build` |
+   | Project name | `oya-sapo`(`worker/wrangler.jsonc` の `name` と一致させる) |
+   | Build command | `cd .. && npm ci && npm run build`(最初から入力されている `npm run build` は消す) |
    | Deploy command | `npx wrangler deploy` |
-   | Build variables | `SKIP_DEPENDENCY_INSTALL` = `1` |
+   | Enable Preview builds | 無効(最初は有効)。プレビューの URL は、手順4で設定する Access の対象にならないため |
+   | Protect with Cloudflare Access | 無効のまま。Access は手順4で設定する |
+   | Path | `/worker` |
+   | API token | 新しく作成する。別のプロジェクト用のトークンが選択されている場合に、そのまま使用すると、そのトークンを削除したときに自動のデプロイが失敗する |
+   | 変数 | `SKIP_DEPENDENCY_INSTALL` = `1` |
 
-4. **Save and Deploy** を選択し、デプロイの完了を待つ。
-5. 作成された Worker の **Settings** > **Build** > **Branch control** で、**Enable Preview Builds** を無効にする。プレビューの URL は、手順4で設定する Access の対象にならないためである。
-6. 閲覧ページのホスト名(例: `oya-sapo.<アカウントのサブドメイン>.workers.dev`)を控える。
+   デプロイの対象のブランチは `main` になる。この画面では選択できない。
+4. **Deploy** を選択し、デプロイの完了を待つ。
+5. 閲覧ページのホスト名(例: `oya-sapo.<アカウントのサブドメイン>.workers.dev`)を控える。
 
 以後は、`main` に push するたびに自動でデプロイされます。
 
@@ -63,7 +65,7 @@ TURN は、親の端末と閲覧ページが直接通信できない場合に、
 4. ログイン方法を確認する。**Zero Trust** > **Integrations** > **Identity providers** を開く。
    - **Cloudflare**: 最初から追加されている。**Restrict to account members** が有効な場合は、この Cloudflare アカウントのメンバーだけがログインできる。
    - **One-time PIN**: 最初は追加されていない。アカウントのメンバーではない家族もログインする場合は、**Add new identity provider** から追加する。
-5. **Zero Trust** > **Access controls** > **Access settings** で、**global session duration** を **1 month** に変更する。
+5. **Zero Trust** > **Access controls** > **Access settings** で、**global session duration** を **1 month** に変更する。同じ Cloudflare アカウントで別の application を使用している場合は、そちらにも影響するため変更せず、手順4の application だけを変更する。
 
 ## 4. Access の application を設定する
 
@@ -72,8 +74,8 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 ### application の作成
 
 1. **Zero Trust** > **Access controls** > **Applications** で **Create new application** を選択する。
-2. **Self-hosted and private** を選択し、**Add public hostname** を選択する。
-3. 手順2で控えたホスト名を指定する。Path は空欄にする。`workers.dev` が **Domain** の一覧にない場合は、**Switch to custom input** でホスト名全体を入力する。
+2. **Self-hosted and private** と **Public DNS** が選択されていることを確認し、**Continue with Self-hosted and private** を選択する。
+3. **Switch to custom input** を選択し、手順2で控えたホスト名全体を入力する。Path は空欄にする。
 4. **Access policies** で、次のポリシーを作成して追加する。
 
    | 項目 | 値 |
@@ -81,7 +83,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
    | Action | Allow |
    | Include | Emails: 閲覧を許可する家族のメールアドレス |
 
-5. 使用するログイン方法を選択する。
+5. **Accept all available identity providers** をオフにし、使用するログイン方法を選択する。**Cloudflare** だけを選択すると、**Apply instant authentication** が自動でオンになる。
 6. **Session Duration** を **1 month** に変更する。
 7. **Create** を選択する。
 8. 作成した application の **Edit** > **Additional settings** で、**Application Audience (AUD) Tag** をコピーする。これが `ACCESS_AUD` の値になる。
@@ -90,24 +92,14 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 親アプリは Access にログインできないため、`/api/device/*` だけを公開します。このパスは、Worker が端末トークンまたはペアリングコードで認証します。
 
-1. 作成した application の **Edit** > **Destinations** を開く。
-2. **Public path overrides** の **Manage public paths** を選択する。
+1. 作成した application の名前を選択し、編集画面を開く。
+2. **Destinations** の下にある **Public path overrides** で、**Manage public paths** を選択する。
 3. パターンに `/api/device/*` を入力し、**Add path pattern** を選択する。
-4. **Apply** を選択した後、application の **Save** を選択する。**保存するまで反映されない。**
-
-`workers.dev` のホスト名で Public path override を使用できない場合は、代わりに次の application を追加します。
-
-| 項目 | 値 |
-|---|---|
-| 種類 | Self-hosted and private |
-| ホスト名 | 閲覧ページと同じホスト名 |
-| Path | `api/device/*` |
-| ポリシーの Action | Bypass |
-| ポリシーの Include | Everyone |
+4. **Apply** を選択した後、application の **Save** を選択する。**保存するまで反映されない。** 保存の後も、約30秒間は以前の設定で動作する場合がある。
 
 ## 5. Worker の secret を登録する
 
-**Workers & Pages** > `oya-sapo` > **Settings** > **Variables and Secrets** で **Add** を選択し、次の項目を登録して **Deploy** を選択します。手順1を省略した場合は、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` の2件だけを登録します。種類はすべて **Secret** とします。種類を Text にすると、次回のデプロイで削除されます。
+**Workers & Pages** > `oya-sapo` > **Settings** > **Runtime variables and secrets** で **Add variable** を選択し、次の項目を登録して **Add … variables and deploy** を選択します。手順1を省略した場合は、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` の2件だけを登録します。すべての項目で **Secret** にチェックを入れます。チェックを入れない場合は、次回のデプロイで削除されます。
 
 | Variable name | 値 |
 |---|---|
