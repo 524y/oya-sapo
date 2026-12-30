@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import app.oyasapo.call.ScreenCapture.Event
 import org.junit.Assert.assertEquals
@@ -213,6 +214,88 @@ class AndroidScreenCaptureTest {
         assertEquals("画面を見せる準備ができました", notificationTitle())
         capture.answerConsent(activity, null)
         assertNull(notificationTitle())
+    }
+
+    /** 確認画面を表示してから、次に表示を開始した画面を確認できる状態にする。 */
+    private fun openConsent() {
+        capture.request()
+        assertConsentStarted()
+        capture.attachConsent(activity)
+        capture.setConsentVisible(activity, true)
+    }
+
+    private fun assertNothingShown() {
+        idle(10)
+        assertNull(shadowOf(context).nextStartedActivity)
+        assertNull(notificationTitle())
+    }
+
+    /** 確認画面の表示中にアプリの画面が前面に移動しても、アプリの画面では onStart が呼び出されない。 */
+    @Test
+    fun restoresConsentHiddenByApp() {
+        openConsent()
+        capture.setConsentVisible(activity, false)
+        idle(1)
+        assertConsentStarted()
+        capture.setConsentVisible(activity, true)
+        assertNothingShown()
+    }
+
+    /** 重ね表示の権限があっても、親が操作しているほかのアプリの上には表示しない。 */
+    @Test
+    fun usesNotificationForConsentHiddenByOtherApp() {
+        ShadowSettings.setCanDrawOverlays(true)
+        openConsent()
+        capture.setConsentVisible(activity, false)
+        appVisible = false
+        idle(1)
+        assertNull(shadowOf(context).nextStartedActivity)
+        assertEquals("画面を見せる準備ができました", notificationTitle())
+        capture.setConsentVisible(activity, true)
+        assertNothingShown()
+    }
+
+    @Test
+    fun doesNotRestoreAnsweredConsent() {
+        openConsent()
+        capture.answerConsent(activity, null)
+        capture.setConsentVisible(activity, false)
+        assertNothingShown()
+
+        openConsent()
+        capture.setConsentVisible(activity, false)
+        capture.stop()
+        assertNothingShown()
+    }
+
+    @Test
+    fun restoresConsentAfterUnlock() {
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        openConsent()
+        power.turnScreenOn(false)
+        capture.setConsentVisible(activity, false)
+        assertNothingShown()
+        keyguard.setKeyguardLocked(true)
+        power.turnScreenOn(true)
+        capture.setConsentVisible(activity, false)
+        assertNothingShown()
+
+        // OS が確認画面を表示した場合は、もう一度表示しない。
+        keyguard.setKeyguardLocked(false)
+        context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        idle()
+        capture.setConsentVisible(activity, true)
+        assertNothingShown()
+
+        // OS が表示しない場合
+        capture.setConsentVisible(activity, false)
+        keyguard.setKeyguardLocked(true)
+        assertNothingShown()
+        keyguard.setKeyguardLocked(false)
+        context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        idle(1)
+        assertConsentStarted()
     }
 
     @Test

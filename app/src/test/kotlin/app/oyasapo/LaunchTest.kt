@@ -38,8 +38,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSettings
+import java.time.Duration
 
 /** 最も古い版と targetSdk の版で、画面、権限の要求、サービスの動作を確認する。 */
 @RunWith(RobolectricTestRunner::class)
@@ -157,11 +159,23 @@ class LaunchTest {
 
     private val events = mutableListOf<ScreenCapture.Event>()
 
-    private fun openConsent(): Activity {
+    private fun openConsent(): Activity = buildConsent().get()
+
+    private fun buildConsent(): ActivityController<ScreenConsentActivity> {
         FakeMediaProjectionManager.reset()
         controller.screenCapture.start { events += it }
         controller.screenCapture.request()
-        return Robolectric.buildActivity(ScreenConsentActivity::class.java).setup().get()
+        return Robolectric.buildActivity(ScreenConsentActivity::class.java).setup()
+    }
+
+    private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+
+    /** ホームキーなどの操作で、OS が確認画面を閉じた状態にする。 */
+    private fun dismissRequest(consent: Activity) {
+        @Suppress("DEPRECATION")
+        app.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+        idle(0)
+        shadowOf(consent).receiveResult(shadowOf(consent).nextStartedActivityForResult.intent, Activity.RESULT_CANCELED, null)
     }
 
     /** 画面共有の許可の結果を受け取ってから、mediaProjection 型を追加する。 */
@@ -201,6 +215,56 @@ class LaunchTest {
         shadowOf(consent).receiveResult(shadowOf(consent).nextStartedActivityForResult.intent, Activity.RESULT_CANCELED, null)
         assertTrue(consent.isFinishing)
         assertEquals(listOf(ScreenCapture.Event.DENIED), events)
+    }
+
+    /** 結果は、非表示になる前に受け取る場合と、次に表示した時点で受け取る場合がある。 */
+    @Test
+    fun showsRequestAgainAfterHomeKey() {
+        val consent = buildConsent().pause()
+        val shadow = shadowOf(consent.get())
+        dismissRequest(consent.get())
+        consent.resume()
+        idle(2)
+        consent.pause().stop()
+        idle(10)
+        assertNull("ホーム画面の上には表示しない", shadow.nextStartedActivityForResult)
+
+        consent.restart().start().resume()
+        idle(0)
+        val request = shadow.nextStartedActivityForResult
+        assertNotNull(request)
+        assertEquals(emptyList<ScreenCapture.Event>(), events)
+
+        // 表示し直した確認画面では、キャンセルを拒否として扱う。
+        consent.pause()
+        shadow.receiveResult(request.intent, Activity.RESULT_CANCELED, null)
+        assertEquals(listOf(ScreenCapture.Event.DENIED), events)
+        assertTrue(consent.get().isFinishing)
+        consent.resume()
+        idle(10)
+        assertNull(shadow.nextStartedActivityForResult)
+    }
+
+    /** 電源キーのメニューのように、確認画面だけが閉じて前面に残る場合 */
+    @Test
+    fun showsRequestAgainInForeground() {
+        val consent = buildConsent().pause()
+        dismissRequest(consent.get())
+        consent.resume()
+        idle(3)
+        assertNotNull(shadowOf(consent.get()).nextStartedActivityForResult)
+        assertEquals(emptyList<ScreenCapture.Event>(), events)
+    }
+
+    /** 回転で作り直しても、確認画面と通知を重ねて表示しない。 */
+    @Test
+    fun keepsRequestOnRotation() {
+        val consent = buildConsent()
+        assertNotNull(shadowOf(consent.get()).nextStartedActivityForResult)
+        consent.recreate()
+        idle(10)
+        assertNull(shadowOf(consent.get()).nextStartedActivityForResult)
+        assertTrue(shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.isEmpty())
     }
 
     /** Android 14 以降では、1つのアプリだけの共有を選択できないようにする。 */

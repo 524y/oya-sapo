@@ -13,6 +13,7 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -40,6 +41,7 @@ class AndroidScreenCapture(
 
     private val handler = Handler(Looper.getMainLooper())
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val projections = context.getSystemService(MediaProjectionManager::class.java)
 
@@ -53,9 +55,21 @@ class AndroidScreenCapture(
     private var sharing: Sharing? = null
 
     private val notifyTask = Runnable(::notifyConsent)
-    private val unlockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = emit(Event.UNLOCKED)
+    private val restoreTask = Runnable(::restoreConsent)
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_USER_PRESENT) {
+                consentDismissed = consent != null
+                return
+            }
+            // ロック画面の通知からほかのアプリを開いた場合などは、解除しても確認画面が表示されない。
+            if (consent?.visible == false) scheduleRestore()
+            emit(Event.UNLOCKED)
+        }
     }
+
+    /** 親が回答する前に、ホームキーや電源キーの操作で OS が確認画面を閉じた場合は true。 */
+    var consentDismissed = false
 
     override val locked: Boolean get() = keyguard.isKeyguardLocked
 
@@ -66,10 +80,17 @@ class AndroidScreenCapture(
 
     override fun start(onEvent: (Event) -> Unit) {
         this.onEvent = onEvent
-        // ほかのアプリは送信できない通知のため、公開しても安全。送信元の SystemUI は OS 本体とは別の UID で
+        // USER_PRESENT は、ほかのアプリからは送信できない。CLOSE_SYSTEM_DIALOGS は、Android 11 以前では送信できるが、
+        // 確認画面を表示し直すだけのため、公開しても安全。USER_PRESENT の送信元の SystemUI は OS 本体とは別の UID で
         // 動作するため、RECEIVER_NOT_EXPORTED では受信できない。
         ContextCompat.registerReceiver(
-            context, unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_EXPORTED,
+            context,
+            receiver,
+            IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+                @Suppress("DEPRECATION") // アプリからの送信だけが非推奨で、受信は制限されていない。
+                addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+            },
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -81,7 +102,7 @@ class AndroidScreenCapture(
 
     override fun stop() {
         onEvent = null
-        context.unregisterReceiver(unlockReceiver)
+        context.unregisterReceiver(receiver)
         consent?.activity?.finishAndRemoveTask()
         closeConsent()
         permission = null
@@ -102,11 +123,11 @@ class AndroidScreenCapture(
         return true
     }
 
-    /** ほかのアプリの背面に隠れた場合も、通知から開き直せるようにする。 */
+    /** 回答されないまま非表示になった場合は、親が回答できるように、前面に戻すか通知を表示する。 */
     fun setConsentVisible(activity: Activity, visible: Boolean) {
         val consent = consent?.takeIf { it.activity === activity } ?: return
         consent.visible = visible
-        if (visible) cancelNotification()
+        if (visible) cancelNotification() else scheduleRestore()
     }
 
     /** @param permission 許可された場合は、OS の確認画面の結果 */
@@ -160,8 +181,29 @@ class AndroidScreenCapture(
             false
         }
         // 背面からの表示を独自に制限する端末では、例外が発生せずに表示されない場合がある。
-        handler.removeCallbacks(notifyTask)
+        cancelTasks()
         handler.postDelayed(notifyTask, if (shown) CONSENT_TIMEOUT else 0)
+    }
+
+    private fun scheduleRestore() {
+        cancelTasks()
+        handler.postDelayed(restoreTask, RESTORE_DELAY)
+    }
+
+    /**
+     * 非表示になった確認画面を、親が回答できる状態に戻す。
+     *
+     * 確認画面の表示の直前に親がアプリの画面に触れると、OS がアプリの画面を前面に移動し、確認画面が隠れる。
+     * アプリの画面は表示されたままのため、アプリを開き直した場合の処理([showConsentAgain])は実行されない。
+     */
+    private fun restoreConsent() {
+        when {
+            // 画面の消灯とロックで非表示になった場合は、解除すると OS が確認画面を再び表示する。
+            locked || !power.isInteractive -> {}
+            appVisible() -> showConsent()
+            // 親がほかのアプリを操作しているため、前面には戻さない。
+            else -> notifyConsent()
+        }
     }
 
     /** 確認画面を表示できない場合に、親が通知から開けるようにする。 */
@@ -195,8 +237,13 @@ class AndroidScreenCapture(
     }
 
     private fun cancelNotification() {
-        handler.removeCallbacks(notifyTask)
+        cancelTasks()
         notifications.cancel(NOTIFICATION_ID)
+    }
+
+    private fun cancelTasks() {
+        handler.removeCallbacks(notifyTask)
+        handler.removeCallbacks(restoreTask)
     }
 
     private fun stopSharing() {
@@ -225,5 +272,8 @@ class AndroidScreenCapture(
 
         /** 確認画面の表示を要求してから、通知に切り替えるまでの時間 */
         const val CONSENT_TIMEOUT = 3_000L
+
+        /** 確認画面が非表示になってから、アプリの画面と端末の状態の変化が反映されるまで待つ時間 */
+        const val RESTORE_DELAY = 1_000L
     }
 }
