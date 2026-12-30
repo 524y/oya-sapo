@@ -95,7 +95,7 @@ Android 16 の端末では、画面のロックで共有が停止することと
 
 環境 `android-dev` で確認した内容である。
 
-- **Gradle**: 必ず `./gradlew`(9.6.1)を使用する。環境の `gradle` コマンド(8.14.9)は、Android Gradle Plugin 9 に対応していない。
+- **Gradle**: 必ず `./gradlew`(9.9.4)を使用する。環境の `gradle` コマンド(8.14.9)は、Android Gradle Plugin 9 に対応していない。
 - **SDK**: `/opt/android-sdk` にある(`platforms;android-37.2`、`build-tools` 36.0.0 と 37.0.0)。JDK は 21 である。`local.properties` は、セッションの開始時に自動で生成される。
 - **Maven Central**: `repo1.maven.org` が 429 を返す場合は、時間をおいて再実行するか、`https://maven-central.storage-download.googleapis.com/maven2/` を一時的に使用する(コミットには含めない)。
 - **テストの関数名**: 環境のロケールが POSIX のため、Kotlin のテストの関数名は英語とし、日本語は `@DisplayName` またはコメントに記載する。
