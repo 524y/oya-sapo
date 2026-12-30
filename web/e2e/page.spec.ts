@@ -39,6 +39,21 @@ test("ペアリングの画面を閉じると、登録後の接続の状態を�
   await close();
 });
 
+test("アプリをダウンロードする URL を、QR コードとリンクで表示する", async ({ browser }) => {
+  const { viewer, errors, close } = await openPages(browser);
+  await viewer.goto("/");
+  await viewer.getByRole("button", { name: "アプリの QR コード" }).click();
+  const dialog = viewer.getByRole("dialog", { name: "アプリのダウンロード" });
+  const url = "https://github.com/524y/oya-sapo/releases/latest/download/oya-sapo.zip";
+  await expect(dialog.getByRole("link", { name: url })).toHaveAttribute("href", url);
+  const qr = dialog.getByRole("img", { name: "アプリをダウンロードする URL の QR コード" });
+  await expect(qr.locator("path")).toHaveAttribute("d", /^(M\d+ \d+h1v1h-1z){500,}$/);
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(dialog).toBeHidden();
+  expect(errors).toEqual([]);
+  await close();
+});
+
 test("別のページで待機すると、前のページの待機を解除する", async ({ context }) => {
   const [first, second] = [await context.newPage(), await context.newPage()];
   for (const page of [first, second]) {

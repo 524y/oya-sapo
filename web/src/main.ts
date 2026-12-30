@@ -1,6 +1,7 @@
 import { listDevices, LoginRequiredError } from "./api.ts";
 import { initDevices, refreshDevices } from "./devices.ts";
 import { byId, setText } from "./dom.ts";
+import { initDownload } from "./download.ts";
 import { callWarnings, formatDuration, MIC_LOST_WARNING, noticeLabel, screenLabel } from "./labels.ts";
 import { Session, type SessionState } from "./session.ts";
 
@@ -156,3 +157,4 @@ window.addEventListener("beforeunload", (event) => {
 
 setText(byId("standby-warning"), MIC_LOST_WARNING);
 initDevices({ onLoginRequired: showLoginRequired });
+initDownload();
