@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { center, findConsentButton, findElements, findOverlay, formatElements, parseUi, type UiElement } from "../src/ui.ts";
+import { center, findCallChip, findCallNotification, findConsentButton, findElements, formatElements, parseUi, type UiElement } from "../src/ui.ts";
 
 const node = (label: string, bounds: string, { id = "", app = "com.android.systemui", type = "TextView" } = {}, children = "") =>
   `<node index="0" text="${label}" resource-id="${id}" class="android.widget.${type}" package="${app}" content-desc="" enabled="true" bounds="${bounds}">${children}</node>`;
@@ -70,11 +70,33 @@ describe("画面共有の確認画面", () => {
   });
 });
 
-it("画面端の「終了」ボタンと、子の名前を検索する", () => {
-  const app = { app: "app.oyasapo" };
-  const elements = dump(node("動作確認さん", "[900,500][1080,540]", app), node("終了", "[900,540][1080,640]", app));
-  expect(findOverlay(elements)).toMatchObject({ name: "動作確認さん", end: { label: "終了" } });
-  expect(findOverlay(dump(node("終了", "[0,0][10,10]")))).toBeUndefined();
+describe("通話中の通知", () => {
+  const row = (title: string, top: number, button = "通話終了") => [
+    node("", `[0,${top}][1080,${top + 300}]`, { id: "com.android.systemui:id/expandableNotificationRow", type: "FrameLayout" }),
+    node(title, `[40,${top + 50}][900,${top + 100}]`),
+    node("", `[950,${top + 50}][1000,${top + 100}]`, { id: "android:id/expand_button", type: "ImageView" }),
+    node(button, `[40,${top + 200}][300,${top + 280}]`, { type: "Button" }),
+  ];
+  const find = (...nodes: string[]) => findCallNotification(dump(...nodes), "動作確認");
+
+  it("ほかのアプリの通知に同じ名前のボタンがあっても、子の名前がある通知のボタンを返す", () => {
+    expect(find(...row("タイマー", 100), ...row("動作確認さん", 500))?.end?.bounds.top).toBe(700);
+    expect(find(...row("タイマー", 100))).toBeUndefined();
+  });
+
+  it("英語の名前のボタンも返す", () => {
+    expect(find(...row("動作確認さん", 100, "HANG UP"))?.end?.label).toBe("HANG UP");
+  });
+
+  it("ステータスバーに表示される、通話の経過時間を返す", () => {
+    const chip = node("", "[800,0][1000,80]", { id: "com.android.systemui:id/ongoing_call_chip", type: "LinearLayout" });
+    expect(findCallChip(dump(node("10:00", "[0,0][100,80]"), chip, node("01:23", "[840,10][960,70]")))).toBe("01:23");
+    expect(findCallChip(dump(node("10:00", "[0,0][100,80]")))).toBeUndefined();
+  });
+
+  it("折りたたまれている場合は、展開のボタンを返す", () => {
+    expect(find(...row("動作確認さん", 100).slice(0, 3))).toMatchObject({ end: undefined, expand: { id: "android:id/expand_button" } });
+  });
 });
 
 it("要素の一覧に、ペアリングコードを出力しない", () => {

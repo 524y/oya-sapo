@@ -1,8 +1,8 @@
 import type { Device } from "./device.ts";
 import { compareFrames } from "./frame.ts";
 import type { SettingsKeeper } from "./settings.ts";
-import { APP, findConsentButton, findElements, findOverlay, type UiElement } from "./ui.ts";
-import type { Viewer } from "./viewer.ts";
+import { APP, findCallNotification, findConsentButton, findElements, type UiElement } from "./ui.ts";
+import { VIEWER_NAME, type Viewer } from "./viewer.ts";
 import { sleep, waitFor } from "./wait.ts";
 
 export interface Context {
@@ -127,12 +127,45 @@ export async function checkVideo({ device, viewer, codecs, signal }: Context, pl
   );
 }
 
+/** 通知の一覧を開き、通話中の通知の終了ボタンが表示されるまで待つ。 */
+export async function findEndButton({ device, signal }: Context): Promise<{ end: UiElement; labels: string[] }> {
+  await device.openNotifications();
+  let expanded = false;
+  return waitFor("通話中の通知の終了ボタン", { timeout: 20_000, signal }, async () => {
+    const notification = findCallNotification(await device.elements(), VIEWER_NAME);
+    if (notification?.end) return { end: notification.end, labels: notification.labels };
+    if (notification?.expand && !expanded) {
+      expanded = true;
+      await device.tap(notification.expand);
+    }
+    return undefined;
+  });
+}
+
+/** 通知の終了ボタンを押し、閲覧ページと端末で通話が終了したことを確認する。 */
+export async function endFromNotification(context: Context): Promise<string> {
+  await context.device.tap((await findEndButton(context)).end);
+  return confirmEnded(context, "相手の端末で「終了」が押されました");
+}
+
 /**
- * 画面共有を始め、end で終了した後に、端末に残っているものがないことを確認する。
+ * 通話の終了後に、端末に残っているものがないことを確認する。
  *
- * @param notice 終了した後に、閲覧ページに表示される文章
+ * @param notice 閲覧ページに表示される文章
  */
-export async function checkEnding(context: Context, notice: string, end: () => Promise<void>): Promise<string[]> {
+export async function confirmEnded({ device, viewer, signal }: Context, notice: string): Promise<string> {
+  await viewer.waitForState(`閲覧ページの表示「${notice}」`, 30_000, (state) => state.notice?.includes(notice) ?? false);
+  let remaining: string[] = [];
+  await waitFor("終了の処理", { timeout: 20_000, signal }, async () => (remaining = await device.activeParts()).length === 0)
+    .catch((error: Error) => {
+      signal.throwIfAborted();
+      throw new Error(`${error.message}。残っているもの: ${remaining.join("、")}`);
+    });
+  return "終了後に、通話のサービス、画面の取得、通話中の通知が残っていない";
+}
+
+/** 画面共有を始め、end で終了した後に、通話音量が元の値に戻ることを確認する。 */
+export async function checkEnding(context: Context, end: () => Promise<string>): Promise<string[]> {
   const { device, viewer, signal } = context;
   const before = await device.speakerCallVolume();
   await share(context);
@@ -142,23 +175,10 @@ export async function checkEnding(context: Context, notice: string, end: () => P
   await viewer.setVolume(percent);
   await waitFor(`端末の通話音量の変更(${percent}%)`, { timeout: 15_000, signal }, async () =>
     (await device.speakerCallVolume()).level === during);
-  await end();
-  await viewer.waitForState(`閲覧ページの表示「${notice}」`, 30_000, (state) => state.notice?.includes(notice) ?? false);
-  let remaining: string[] = [];
-  await waitFor("終了の処理", { timeout: 20_000, signal }, async () => {
-    remaining = await device.activeParts();
-    if (findOverlay(await device.elements())) remaining.push("画面端の「終了」ボタン");
-    return remaining.length === 0;
-  }).catch((error: Error) => {
-    signal.throwIfAborted();
-    throw new Error(`${error.message}。残っているもの: ${remaining.join("、")}`);
-  });
+  const note = await end();
   const after = await device.speakerCallVolume();
   if (after.level !== before.level) throw new Error(`通話音量が元の値に戻りません: 通話の前 ${before.level}、終了後 ${after.level}`);
-  return [
-    "通話のサービス、画面の取得、通知、画面端の「終了」ボタンが残っていない",
-    `通話音量: 通話の前 ${before.level}、通話中 ${during}、終了後 ${after.level}(最大 ${after.max})`,
-  ];
+  return [note, `通話音量: 通話の前 ${before.level}、通話中 ${during}、終了後 ${after.level}(最大 ${after.max})`];
 }
 
 /** 通話を終了し、ホーム画面に戻す。通話が残っている場合は、マイクと画面の取得を続けないようにアプリを停止する。 */
@@ -168,5 +188,6 @@ export async function cleanUp({ device, viewer }: Pick<Context, "device" | "view
   const ended = await waitFor("通話の終了", { timeout: 10_000 }, async () => (await device.activeParts()).length === 0)
     .catch(() => false);
   if (!ended) await device.forceStopApp();
+  await device.closeNotifications();
   await device.key("HOME");
 }

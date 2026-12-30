@@ -171,6 +171,15 @@ export class Device {
     return parts;
   }
 
+  /** 通知の一覧を開く。 */
+  async openNotifications(): Promise<void> {
+    await this.shell("cmd statusbar expand-notifications");
+  }
+
+  async closeNotifications(): Promise<void> {
+    await this.shell("cmd statusbar collapse");
+  }
+
   async hasCallNotification(): Promise<boolean> {
     // ほかのアプリの通知の内容を取得しない。
     const output = await this.shell(`dumpsys notification | grep 'NotificationRecord(.*pkg=${APP} ' || true`);

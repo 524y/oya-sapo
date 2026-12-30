@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Exec } from "./adb.ts";
 import { Device } from "./device.ts";
 import { cleanUp, skipSetup, unlock, type Context } from "./flow.ts";
-import type { Item } from "./items.ts";
+import type { Item } from "./item.ts";
 import { maskSecrets } from "./mask.ts";
 import { DATA, RESULTS, timestamp } from "./paths.ts";
 import { formatReport, type Conditions, type Result } from "./report.ts";

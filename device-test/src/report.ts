@@ -1,5 +1,5 @@
 import { maskSecrets } from "./mask.ts";
-import type { Status } from "./items.ts";
+import type { Status } from "./item.ts";
 
 export interface Result { id: string; title: string; status: Status; notes: string[] }
 

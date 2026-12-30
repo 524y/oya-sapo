@@ -85,12 +85,39 @@ export function findConsentButton(
   return buttons.length === 1 ? buttons[0] : undefined;
 }
 
-/** アプリが背面にある間に、画面の右端に表示する「終了」ボタンと子の名前 */
-export function findOverlay(elements: readonly UiElement[]): { end: UiElement; name: string } | undefined {
-  const app = elements.filter(({ packageName }) => packageName === APP);
-  const end = app.find(({ label }) => label === "終了");
-  const name = app.find(({ label }) => label.endsWith("さん"));
-  return end && name ? { end, name: name.label } : undefined;
+/** 通話用の通知(CallStyle)の、終了ボタンの名前。OS が決める。 */
+const END_BUTTONS = ["通話終了", "電話を切る", "Hang up"];
+
+/**
+ * 通知の一覧から、アプリの通話中の通知のボタンを返す。ほかのアプリの通知のボタンは返さない。
+ *
+ * @param name 通知に表示される子の名前
+ * @returns end は終了のボタン。通知が折りたたまれているために表示されていない場合は、expand で展開できる。
+ */
+export function findCallNotification(
+  elements: readonly UiElement[], name: string,
+): { end: UiElement | undefined; expand: UiElement | undefined; labels: string[] } | undefined {
+  const rows = elements
+    .filter(({ id }) => id === "com.android.systemui:id/expandableNotificationRow")
+    .map((row) => elements.filter((element) => element !== row && contains(row.bounds, element.bounds)))
+    .filter((row) => row.some(({ label }) => label.includes(name)))
+    .sort((a, b) => a.length - b.length);
+  // 通知がまとめられている場合は、内側の通知を使用する。
+  const row = rows[0];
+  if (!row) return undefined;
+  const names = END_BUTTONS.map((label) => label.toLowerCase());
+  const buttons = row.filter(({ label, className }) => className.endsWith("Button") && names.includes(label.toLowerCase()));
+  return {
+    end: buttons.length === 1 ? buttons[0] : undefined,
+    expand: row.find(({ id }) => id === "android:id/expand_button"),
+    labels: row.map(({ label }) => label).filter(Boolean),
+  };
+}
+
+/** Android 12 以降のステータスバーに表示される、通話の経過時間。Android 16 では、画面共有の表示が優先される。 */
+export function findCallChip(elements: readonly UiElement[]): string | undefined {
+  const chip = elements.find(({ id }) => /:id\/ongoing_(call|activity)_chip/.test(id));
+  return chip && elements.find(({ label, bounds }) => label && contains(chip.bounds, bounds))?.label;
 }
 
 /** 文字または ID のある要素を、1行に1件ずつ表示する。 */
