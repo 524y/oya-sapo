@@ -71,7 +71,8 @@ export function findElements(elements: readonly UiElement[], query: string): UiE
 }
 
 export const APP = "app.oyasapo";
-const APP_NAME = "oya-sapo";
+/** 端末に表示されるアプリの名前。strings.xml の app_name と一致させる。 */
+const APP_NAME = "おやサポ";
 
 /** 画面共有の確認画面のボタンの名前。Android のバージョンによって異なる。文字は大文字で表示される場合がある。 */
 const CONSENT_BUTTONS = {

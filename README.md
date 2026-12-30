@@ -82,4 +82,4 @@ adb reverse tcp:8787 tcp:8787
 ./gradlew installDebug -Poyasapo.serverUrl=http://localhost:8787
 ```
 
-配布版の作成手順は [docs/setup.md](docs/setup.md) を参照してください。
+配布版の作成手順は [docs/setup.md](docs/setup.md) を参照してください。[Releases](https://github.com/524y/oya-sapo/releases) の APK は、リポジトリの所有者のサーバーに接続するため、ほかの方は使用できません。自分のサーバーの URL を指定して作成してください。

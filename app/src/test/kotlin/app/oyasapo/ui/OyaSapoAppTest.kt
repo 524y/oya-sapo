@@ -12,12 +12,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -168,6 +171,19 @@ class OyaSapoAppTest {
         longPress()
         state = inCall
         compose.onNodeWithText("終了").assertIsDisplayed()
+    }
+
+    /** ライセンスは設定から開き、閉じると設定に戻る。 */
+    @Test
+    fun showsLicenses() {
+        show()
+        longPress()
+        compose.onNodeWithText("ライセンス").performScrollTo().performClick()
+        compose.onNodeWithText("Copyright (c) 2026 KONISHI Yasuhiro").assertIsDisplayed()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("WebRTC"))
+        compose.onNodeWithText("WebRTC").assertIsDisplayed()
+        compose.onNodeWithText("閉じる").performClick()
+        compose.onNodeWithText("端末名: 母のスマホ").assertIsDisplayed()
     }
 
     @Test
