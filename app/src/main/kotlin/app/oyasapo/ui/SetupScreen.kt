@@ -95,8 +95,12 @@ private val MissingItem.description: Int
         MissingItem.MICROPHONE -> R.string.setup_microphone_description
         MissingItem.NOTIFICATIONS -> R.string.setup_notifications_description
         MissingItem.OVERLAY -> R.string.setup_overlay_description
-        // Android 11 以前では、スイッチがアプリ情報の「権限」の画面にある。
-        MissingItem.UNUSED_APP_RESTRICTIONS ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) R.string.setup_unused_app_description
-            else R.string.setup_unused_app_description_android_11
+        MissingItem.UNUSED_APP_RESTRICTIONS -> unusedAppDescription(Build.VERSION.SDK_INT)
     }
+
+/** 制限を解除するスイッチの名前と位置は、Android のバージョンによって異なる。 */
+internal fun unusedAppDescription(sdk: Int): Int = when {
+    sdk >= Build.VERSION_CODES.TIRAMISU -> R.string.setup_unused_app_description
+    sdk >= Build.VERSION_CODES.S -> R.string.setup_unused_app_description_android_12
+    else -> R.string.setup_unused_app_description_android_11
+}

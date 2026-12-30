@@ -34,6 +34,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -200,6 +201,21 @@ class OyaSapoAppTest {
         assertTrue(setupCompleted)
     }
 
+    /** 制限の解除の案内に、Android のバージョンごとに異なるスイッチの名前を表示する。 */
+    @Test
+    fun showsUnusedAppSwitchNameOfEachVersion() {
+        val switches = mapOf(
+            Build.VERSION_CODES.R to "「アプリが使用されていない場合に権限を削除」",
+            Build.VERSION_CODES.S to "「権限を削除して空き容量を増やす」",
+            Build.VERSION_CODES.S_V2 to "「権限を削除して空き容量を増やす」",
+            Build.VERSION_CODES.TIRAMISU to "「使用していない」で始まるスイッチ",
+        )
+        for ((sdk, name) in switches) {
+            val description = RuntimeEnvironment.getApplication().getString(unusedAppDescription(sdk))
+            assertTrue("API $sdk: $description", description.contains("\n3.${name}をオフにする\n"))
+        }
+    }
+
     /** マイク以外は後回しにでき、残りの項目は設定の画面から案内を開き直せる。 */
     @Test
     fun postponesItems() {
@@ -242,7 +258,7 @@ class OyaSapoAppTest {
         setupCompleted = false
         missing = setOf(MissingItem.UNUSED_APP_RESTRICTIONS)
         show()
-        val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "次の画面の下のほう" else "次の画面で「権限」を押し"
+        val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "画面をいちばん下まで動かす" else "「権限」を押す"
         compose.onNodeWithText(location, substring = true).assertIsDisplayed()
     }
 
