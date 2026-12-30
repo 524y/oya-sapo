@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "oya-sapo"
-include(":app", ":call")
+include(":app", ":call", ":device-test:ui-dump")

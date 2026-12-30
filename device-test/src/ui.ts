@@ -21,6 +21,12 @@ const decode = (text: string): string =>
       : decimal ? String.fromCodePoint(Number(decimal))
         : ENTITIES[name!] ?? entity);
 
+/**
+ * 表示されない文字を除去する。Android 16 の通話用の通知では、ボタンの名前に、アイコンの代わりの文字と、文字の方向の
+ * 制御文字が含まれる。
+ */
+const visibleText = (text = ""): string => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufffc\ufffd]/g, "").trim();
+
 /** uiautomator dump が出力した XML を解析する。値の引用符には " と ' の両方が使用される。 */
 export function parseUi(xml: string): UiElement[] {
   const elements: UiElement[] = [];
@@ -33,7 +39,7 @@ export function parseUi(xml: string): UiElement[] {
     // 画面の外にある要素
     if (right <= left || bottom <= top) continue;
     elements.push({
-      label: attributes.text || attributes["content-desc"] || "",
+      label: visibleText(attributes.text) || visibleText(attributes["content-desc"]),
       id: attributes["resource-id"] ?? "",
       className: attributes.class ?? "",
       packageName: attributes.package ?? "",
@@ -91,6 +97,9 @@ const NOTIFICATION = "android:id/status_bar_latest_event_content";
 /** 通話用の通知(CallStyle)の、終了ボタンの名前。OS が決める。 */
 const END_BUTTONS = ["通話終了", "電話を切る", "Hang up"];
 
+/** 展開されている通知の、矢印のボタンの名前。押すと折りたたまれ、終了ボタンが表示されなくなる。 */
+const COLLAPSE_BUTTONS = ["折りたたむ", "Collapse"];
+
 /**
  * 通知の一覧から、アプリの通話中の通知のボタンを返す。題名が一致する通知が1件に決まらない場合は、
  * ほかのアプリの通知を操作しないように、undefined を返す。
@@ -110,7 +119,7 @@ export function findCallNotification(
   const buttons = row.filter(({ label, className }) => className.endsWith("Button") && names.includes(label.toLowerCase()));
   return {
     end: buttons.length === 1 ? buttons[0] : undefined,
-    expand: row.find(({ id }) => id === "android:id/expand_button"),
+    expand: row.find(({ id, label }) => id === "android:id/expand_button" && !COLLAPSE_BUTTONS.includes(label)),
     labels: row.map(({ label }) => label).filter(Boolean),
   };
 }

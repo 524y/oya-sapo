@@ -1,6 +1,7 @@
 import type { Exec } from "./adb.ts";
 import { filterAppLog, LOG_FILTER } from "./log.ts";
 import { APP, center, parseUi, type UiElement } from "./ui.ts";
+import { buildUiDump } from "./ui-dump.ts";
 import { sleep, waitFor } from "./wait.ts";
 
 /** dumpsys connectivity の出力から、使用中の回線の種類を取得する。VPN の使用中は「WIFI|VPN」などになる。 */
@@ -71,7 +72,7 @@ export class Device {
 
   // --- 画面 ---
 
-  /** 表示中のすべてのウィンドウの要素。 */
+  /** 表示中のすべてのウィンドウの要素。画面の変化が止まってから取得する。変化が続く場合は、待たずに取得する。 */
   async elements(): Promise<UiElement[]> {
     const file = "/data/local/tmp/oya-sapo-ui.xml";
     // 画面が動いている間は失敗する場合がある。
@@ -82,9 +83,27 @@ export class Device {
         180_000,
       );
       if (output.includes("<hierarchy")) return parseUi(output);
+      if (output.includes("could not get idle state")) return this.elementsNow();
       await sleep(1_000, this.signal);
     }
     throw new Error(`端末の画面の要素を取得できませんでした: ${output.split("\n")[0]?.slice(0, 200)}`);
+  }
+
+  /**
+   * 画面の変化が止まるのを待たずに、表示中のすべてのウィンドウの要素を取得する。通話の経過時間のように毎秒更新される
+   * 表示がある画面で使用する。移動中の要素の位置を返す場合があるため、タップする前に、位置が変わらないことを確認する。
+   */
+  async elementsNow(): Promise<UiElement[]> {
+    const file = "/data/local/tmp/oya-sapo-ui-dump.apk";
+    await this.adb(["push", await buildUiDump(), file]);
+    const output = await this.shell(
+      `CLASSPATH=${file}:/system/framework/uiautomator.jar app_process / app.oyasapo.uidump.Main 2>&1; rm -f ${file}`,
+      180_000,
+    );
+    if (!output.includes("<hierarchy")) {
+      throw new Error(`端末の画面の要素を取得できませんでした: ${output.split("\n")[0]?.slice(0, 200)}`);
+    }
+    return parseUi(output);
   }
 
   async waitForElement(

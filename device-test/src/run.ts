@@ -10,6 +10,7 @@ import { formatReport, type Conditions, type Result } from "./report.ts";
 import { saveScreenshot } from "./screenshot.ts";
 import { describeChange, recoverSettings, SettingsKeeper, settingsFile } from "./settings.ts";
 import { formatElements } from "./ui.ts";
+import { buildUiDump } from "./ui-dump.ts";
 import { Viewer } from "./viewer.ts";
 import { sleep } from "./wait.ts";
 
@@ -49,6 +50,7 @@ export async function run(exec: Exec, serial: string, items: readonly Item[], op
   const { name, android, sdk } = await device.info();
   const appVersion = await device.appVersion();
   if (!appVersion) throw new Error("アプリがインストールされていません。docs/device-test.md の準備に沿ってインストールしてください。");
+  await buildUiDump();
   const url = new URL(options.url);
   const reversePort = url.hostname === "localhost" ? url.port || "80" : undefined;
   if (reversePort) await device.reverse(reversePort);

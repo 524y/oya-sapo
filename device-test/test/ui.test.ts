@@ -106,6 +106,20 @@ describe("通話中の通知", () => {
     expect(notification?.labels).toEqual(["oya-sapo", "04:59", "Collapse", "動作確認さん", "画面が見えています", "HANG UP"]);
   });
 
+  it("Android 16 の実際の通知から、表示されない文字を含む終了ボタンを返す", () => {
+    // moto g66j 5G で device-test/ui-dump/ から取得した要素のうち、通知の検索に関係する要素
+    const expanded = [
+      node("", "[39,527][1041,873]", { id: "android:id/status_bar_latest_event_content", type: "FrameLayout" }),
+      node("動作確認さん", "[234,576][468,634]", { id: "android:id/conversation_text" }),
+      node("画面が見えています", "[234,649][904,698]", { id: "android:id/text" }),
+      node("折りたたむ", "[904,527][1041,664]", { id: "android:id/expand_button", type: "Button" }),
+    ];
+    const end = node("\u2066\ufffd\u00a0\u2068通話終了\u2069\u2069", "[68,732][1012,849]", { id: "android:id/action0", type: "Button" });
+    expect(find(...expanded, end)?.end).toMatchObject({ label: "通話終了", bounds: { left: 68, top: 732, right: 1012, bottom: 849 } });
+    // 終了ボタンを検出できない場合も、展開されている通知を折りたたまない。
+    expect(find(...expanded)).toMatchObject({ end: undefined, expand: undefined });
+  });
+
   it("題名が一致する通知が2件ある場合は、どちらのボタンも返さない", () => {
     expect(find(...row("動作確認さん", 100), ...row("動作確認さん", 500))).toBeUndefined();
   });

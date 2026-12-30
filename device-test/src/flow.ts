@@ -156,10 +156,18 @@ export async function checkVideo({ device, viewer, codecs, signal }: Context, pl
 export async function findEndButton({ device, signal }: Context): Promise<{ end: UiElement; labels: string[] }> {
   await device.openNotifications();
   let expanded = false;
-  return waitFor("通話中の通知の終了ボタン", { timeout: 20_000, signal }, async () => {
-    const notification = findCallNotification(await device.elements(), `${VIEWER_NAME}さん`);
-    if (notification?.end) return { end: notification.end, labels: notification.labels };
-    if (notification?.expand && !expanded) {
+  let previous: string | undefined;
+  return waitFor("通話中の通知の終了ボタン", { timeout: 60_000, signal }, async () => {
+    // 通知に表示される通話の経過時間が毎秒更新されるため、画面の変化が止まるのを待たない。
+    const notification = findCallNotification(await device.elementsNow(), `${VIEWER_NAME}さん`);
+    // 一覧を開く動作と通知を展開する動作が終わり、位置が変わらなくなるまで待つ。
+    const button = notification?.end ?? notification?.expand;
+    const position = button && JSON.stringify(button);
+    const moving = position !== previous;
+    previous = position;
+    if (!notification || moving) return undefined;
+    if (notification.end) return { end: notification.end, labels: notification.labels };
+    if (notification.expand && !expanded) {
       expanded = true;
       await device.tap(notification.expand);
     }
