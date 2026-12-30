@@ -177,7 +177,8 @@ export async function connectViewer(email = TARO): Promise<TestSocket> {
 
 export async function connectDevice(token: string): Promise<TestSocket> {
   const response = await request("/api/device/ws", {
-    headers: { Upgrade: "websocket", Authorization: `Bearer ${token}` },
+    // 接続の回数の制限が、ほかのテストに影響しないようにする。
+    headers: { Upgrade: "websocket", Authorization: `Bearer ${token}`, "CF-Connecting-IP": crypto.randomUUID() },
   });
   expect(response.status).toBe(101);
   return new TestSocket(response.webSocket!);

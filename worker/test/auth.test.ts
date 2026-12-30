@@ -133,6 +133,35 @@ describe("端末トークンの認証", () => {
     await vi.waitFor(() => expect(device.closeCode).toBe(4403));
     expect((await connect({ Authorization: `Bearer ${token}` })).status).toBe(401);
   });
+
+  it("同じ接続元からの接続の回数を制限する", async () => {
+    const { token } = await pairDevice();
+    const from = (ip: string, value: string) => connect({ "CF-Connecting-IP": ip, Authorization: `Bearer ${value}` });
+    const statuses: number[] = [];
+    for (let i = 0; i < 62; i++) statuses.push((await from("192.0.2.1", "A".repeat(43))).status);
+    expect(statuses.slice(0, 60)).toEqual(Array(60).fill(401));
+    expect(statuses.slice(60)).toEqual([429, 429]);
+    // 別の接続元の端末には影響しない。
+    const response = await from("192.0.2.2", token);
+    expect(response.status).toBe(101);
+    response.webSocket!.accept();
+    response.webSocket!.close();
+  });
+
+  it("WebSocket ではない要求と、トークンの形式が誤っている要求を、Durable Object に転送しない", async () => {
+    const getByName = vi.fn(() => { throw new Error("Durable Object に転送しました"); });
+    const handle = createFetchHandler(authenticateWithAccess);
+    const send = (headers: Record<string, string>) =>
+      handle(new Request(`${ORIGIN}/api/device/ws`, { headers }), { ...env, FAMILY_HUB: { getByName } } as never);
+    const valid = { Upgrade: "websocket", Authorization: `Bearer ${"A".repeat(43)}`, "CF-Connecting-IP": "192.0.2.3" };
+    expect((await send({ Authorization: valid.Authorization })).status).toBe(426);
+    expect((await send({ Upgrade: "websocket" })).status).toBe(401);
+    expect((await send({ ...valid, Authorization: "Bearer x" })).status).toBe(401);
+    expect(getByName).not.toHaveBeenCalled();
+    // 形式が正しい要求は転送する。
+    expect((await send(valid)).status).toBe(500);
+    expect(getByName).toHaveBeenCalledOnce();
+  });
 });
 
 describe("API の経路", () => {
