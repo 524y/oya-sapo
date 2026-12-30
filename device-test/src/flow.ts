@@ -1,0 +1,166 @@
+import type { Device } from "./device.ts";
+import { compareFrames } from "./frame.ts";
+import type { SettingsKeeper } from "./settings.ts";
+import { APP, findConsentButton, findElements, findOverlay, type UiElement } from "./ui.ts";
+import type { Viewer } from "./viewer.ts";
+import { sleep, waitFor } from "./wait.ts";
+
+export interface Context {
+  device: Device;
+  viewer: Viewer;
+  settings: SettingsKeeper;
+  /** Android の API レベル */
+  sdk: number;
+  signal: AbortSignal;
+  /** 初期設定の項目を、adb で許可した。 */
+  permissionsGranted: boolean;
+  /** 登録済みの端末を、登録し直す。 */
+  rePair: boolean;
+  /** 疑似マイクの代わりに、PC のマイクを使用する。 */
+  realMic: boolean;
+  /** 使用された映像のコーデック */
+  codecs: Set<string>;
+  print(message: string): void;
+  /** 人が行う操作を表示する。操作の完了は、続けて端末または閲覧ページの状態で検知する。 */
+  askHuman(instruction: string): void;
+  /** 結果の出力先のファイル名を、絶対パスに変換する。 */
+  resultPath(name: string): string;
+}
+
+/** 画面を点灯し、ロックを解除する。暗証番号などが必要な場合は、人が解除するまで待つ。 */
+export async function unlock({ device, askHuman, signal }: Context): Promise<void> {
+  if (!(await device.isAwake())) await device.key("WAKEUP");
+  await sleep(1_000, signal);
+  if (!(await device.isLocked())) return;
+  await device.dismissKeyguard();
+  await sleep(2_000, signal);
+  if (!(await device.isLocked())) return;
+  askHuman("端末の画面ロックを解除してください(5分以内)");
+  await waitFor("端末の画面ロックの解除", { timeout: 300_000, interval: 2_000, signal }, async () => !(await device.isLocked()));
+}
+
+/** アプリの初期設定の案内を表示している場合は true を返す。 */
+export const showsSetup = (elements: readonly UiElement[]): boolean => findElements(elements, "はじめの設定").length > 0;
+
+/** 初期設定の案内が残っている場合は、「あとで設定する」で閉じる。adb で権限を許可した場合に使用する。 */
+export async function skipSetup({ device, signal }: Context): Promise<void> {
+  await device.openApp();
+  await waitFor("初期設定の案内の終了", { timeout: 120_000, interval: 2_000, signal }, async () => {
+    const elements = (await device.elements()).filter(({ packageName }) => packageName === APP);
+    const [postpone] = findElements(elements, "あとで設定する");
+    if (postpone) await device.tap(postpone);
+    return !showsSetup(elements) && elements.some(({ label }) => label !== "");
+  });
+}
+
+/** 通話の開始を待つ。失敗した場合は、アプリに表示されている文章を理由に含める。 */
+export async function waitForCall({ device, viewer, signal }: Context): Promise<void> {
+  try {
+    await viewer.waitForState("音声の接続", 60_000, ({ call }) => call === "通話中");
+  } catch (error) {
+    signal.throwIfAborted();
+    const shown = (await device.elements()).filter(({ packageName, label }) => packageName === APP && label).map(({ label }) => label);
+    throw new Error(`${(error as Error).message}。アプリの表示: ${shown.join(" / ") || "なし"}`);
+  }
+}
+
+/** 子が待機した状態で、アプリを開く。親のほかの操作なしで、音声がつながるまでの時間を返す。 */
+export async function connect(context: Context): Promise<string> {
+  const { device, viewer } = context;
+  await viewer.idle();
+  await device.key("HOME");
+  await viewer.standby();
+  const started = Date.now();
+  await device.openApp();
+  await waitForCall(context);
+  return `アプリを開いてから${seconds(started)}秒で「通話中」になった`;
+}
+
+export const seconds = (started: number): number => Math.round((Date.now() - started) / 1000);
+
+/** 画面共有の確認画面が表示されるまで待ち、回答する。 */
+export async function answerConsent({ device }: Context, answer: "allow" | "deny"): Promise<void> {
+  const button = await device.waitForElement("画面共有の確認画面のボタン", (elements) => findConsentButton(elements, answer));
+  await device.tap(button);
+}
+
+export async function allowSharing(context: Context): Promise<void> {
+  await answerConsent(context, "allow");
+  await context.viewer.waitForState("閲覧ページでの画面の表示", 60_000, ({ call, screenOff }) => call === "通話中" && screenOff === null);
+}
+
+/** 音声をつなぎ、画面共有を始める。 */
+export async function share(context: Context): Promise<string> {
+  const note = await connect(context);
+  await allowSharing(context);
+  return note;
+}
+
+/** 親の端末からの音声が届き続けていることを確認する。音の内容は判定しない。 */
+export async function checkAudio({ viewer, signal }: Context): Promise<void> {
+  const before = await viewer.stats();
+  await sleep(3_000, signal);
+  if ((await viewer.stats()).audioPackets <= before.audioPackets) throw new Error("親の端末からの音声を受信していません");
+}
+
+/** 閲覧ページの映像が更新され続け、端末の画面の全体と一致することを確認する。 */
+export async function checkVideo({ device, viewer, codecs, signal }: Context, place: string): Promise<string> {
+  let result = { matches: false, difference: 0, missing: 0 };
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const before = await viewer.stats();
+    const screen = await device.screenshot();
+    // 画面が静止している間、アプリは同じ画像を1秒ごとに送信する。
+    await sleep(2_500, signal);
+    const { codec, width, height, frames } = await viewer.stats();
+    if (codec) codecs.add(codec);
+    result = compareFrames(await viewer.grid(screen), await viewer.grid());
+    if (result.matches && frames > before.frames) return `${place}: ${width}x${height}、${codec}、端末の画面との明るさの差 ${result.difference.toFixed(1)}(0〜255)`;
+  }
+  throw new Error(
+    `閲覧ページの映像が、端末の画面と一致しません: ${place}(明るさの差 ${result.difference.toFixed(1)}、黒い部分 ${(result.missing * 100).toFixed(1)}%)`,
+  );
+}
+
+/**
+ * 画面共有を始め、end で終了した後に、端末に残っているものがないことを確認する。
+ *
+ * @param notice 終了した後に、閲覧ページに表示される文章
+ */
+export async function checkEnding(context: Context, notice: string, end: () => Promise<void>): Promise<string[]> {
+  const { device, viewer, signal } = context;
+  const before = await device.speakerCallVolume();
+  await share(context);
+  // 通話中の音量を通話の前と異なる値にし、終了時に元の値へ戻ることを確認できるようにする。
+  const percent = before.level / before.max > 0.5 ? 30 : 80;
+  const during = Math.round((before.max * percent) / 100);
+  await viewer.setVolume(percent);
+  await waitFor(`端末の通話音量の変更(${percent}%)`, { timeout: 15_000, signal }, async () =>
+    (await device.speakerCallVolume()).level === during);
+  await end();
+  await viewer.waitForState(`閲覧ページの表示「${notice}」`, 30_000, (state) => state.notice?.includes(notice) ?? false);
+  let remaining: string[] = [];
+  await waitFor("終了の処理", { timeout: 20_000, signal }, async () => {
+    remaining = await device.activeParts();
+    if (findOverlay(await device.elements())) remaining.push("画面端の「終了」ボタン");
+    return remaining.length === 0;
+  }).catch((error: Error) => {
+    signal.throwIfAborted();
+    throw new Error(`${error.message}。残っているもの: ${remaining.join("、")}`);
+  });
+  const after = await device.speakerCallVolume();
+  if (after.level !== before.level) throw new Error(`通話音量が元の値に戻りません: 通話の前 ${before.level}、終了後 ${after.level}`);
+  return [
+    "通話のサービス、画面の取得、通知、画面端の「終了」ボタンが残っていない",
+    `通話音量: 通話の前 ${before.level}、通話中 ${during}、終了後 ${after.level}(最大 ${after.max})`,
+  ];
+}
+
+/** 通話を終了し、ホーム画面に戻す。通話が残っている場合は、マイクと画面の取得を続けないようにアプリを停止する。 */
+export async function cleanUp({ device, viewer }: Pick<Context, "device" | "viewer">): Promise<void> {
+  await viewer.closePairing().catch(() => {});
+  await viewer.idle().catch(() => {});
+  const ended = await waitFor("通話の終了", { timeout: 10_000 }, async () => (await device.activeParts()).length === 0)
+    .catch(() => false);
+  if (!ended) await device.forceStopApp();
+  await device.key("HOME");
+}

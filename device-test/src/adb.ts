@@ -51,6 +51,10 @@ export function selectDevice(output: string, requested?: string): string {
   if (state === "unauthorized") {
     throw new Error("端末に「USB デバッグを許可しますか?」と表示されています。端末で許可してから、もう一度実行してください。");
   }
+  // Linux で udev の規則がない場合は「no permissions」と表示される。
+  if (state === "no") {
+    throw new Error("PC に、USB で接続した端末を操作する権限がありません。docs/device-test.md の「スクリプトによる試験」の準備を確認してください。");
+  }
   if (state !== "device") throw new Error(`端末を操作できる状態ではありません: ${state}`);
   return serial;
 }

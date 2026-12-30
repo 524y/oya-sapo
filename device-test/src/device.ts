@@ -137,6 +137,11 @@ export class Device {
     return /KeyguardServiceDelegate[\s\S]*?\bshowing=(true|false)/.exec(policy)?.[1] === "true";
   }
 
+  /** ロック画面を閉じる。暗証番号などが必要な場合は、入力の画面を表示する。 */
+  async dismissKeyguard(): Promise<void> {
+    await this.shell("wm dismiss-keyguard");
+  }
+
   // --- アプリ ---
 
   /** アイコンのタップと同じ Intent でアプリを開く。 */

@@ -19,6 +19,8 @@ describe("端末の指定", () => {
     expect(() => selectDevice(HEADER)).toThrow("接続されていません");
     expect(() => selectDevice(HEADER + SENSE, "OTHER")).toThrow("指定した端末が接続されていません: OTHER");
     expect(() => selectDevice(`${HEADER}SENSE4 unauthorized usb:1-1 transport_id:1\n`)).toThrow("USB デバッグを許可");
+    expect(() => selectDevice(`${HEADER}SENSE4 no permissions (user in plugdev group); see [http://developer.android.com/tools/device.html] usb:1-1\n`))
+      .toThrow("権限がありません");
     expect(() => selectDevice(`${HEADER}SENSE4 offline transport_id:1\n`)).toThrow("offline");
   });
 });

@@ -16,6 +16,7 @@
 | `web/` | 子が使用する閲覧ページ |
 | `app/` | Android アプリの画面、フォアグラウンドサービス、音声、WebRTC |
 | `call/` | Android アプリの通話のロジック。Android に依存しないため、JVM だけでテストできる |
+| `device-test/` | adb で端末を操作する、実機の試験のスクリプト。使用方法は [docs/device-test.md](docs/device-test.md) を参照 |
 
 ## サーバーと閲覧ページの開発
 

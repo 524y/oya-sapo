@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { Device } from "./device.ts";
+import { DATA } from "./paths.ts";
 import { waitFor } from "./wait.ts";
 
 /** 端末の設定。値は文字列で扱い、設定されていない場合は "null" とする。 */
@@ -40,6 +41,18 @@ type SettingKey = keyof typeof SETTINGS;
 export interface Change { key: SettingKey; original: string; changed: string }
 
 export const describeChange = ({ key, original }: Change): string => `${SETTINGS[key].label}: 元の値 ${original}`;
+
+export const settingsFile = (serial: string): string => join(DATA, `settings-${serial.replace(/[^\w-]/g, "_")}.json`);
+
+/** 前回の実行で戻せなかった設定を戻す。戻した設定がない場合は false を返す。 */
+export async function recoverSettings(settings: SettingsKeeper): Promise<boolean> {
+  const { restored, failed } = await settings.recover();
+  for (const change of restored) console.log(`前回の実行で変更した設定を戻しました: ${describeChange(change)}`);
+  if (failed.length > 0) {
+    throw new Error(`次の設定を元に戻せませんでした。端末で変更してください。\n${failed.map(describeChange).join("\n")}`);
+  }
+  return restored.length > 0;
+}
 
 /**
  * 端末の設定を変更し、元の値に戻す。
