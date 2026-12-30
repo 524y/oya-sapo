@@ -8,6 +8,8 @@ export default defineConfig(({ mode }) => {
       outDir: dev ? "dist-dev" : "dist",
       emptyOutDir: true,
       target: "es2022",
+      // 成果物に含めたライブラリの著作権表示を、一緒に配信する。
+      license: { fileName: "licenses.md" },
       rolldownOptions: { input: dev ? ["index.html", "test-page/parent.html"] : ["index.html"] },
     },
   };

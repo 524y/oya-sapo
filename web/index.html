@@ -44,7 +44,10 @@
       <section class="card" aria-labelledby="devices-title">
         <div class="card-head">
           <h2 id="devices-title">登録済みの端末</h2>
-          <button type="button" id="add-device">端末を追加</button>
+          <div class="actions">
+            <button type="button" id="show-download">アプリの QR コード</button>
+            <button type="button" id="add-device">端末を追加</button>
+          </div>
         </div>
         <ul id="devices" class="devices"></ul>
         <p id="devices-status" class="hint">読み込んでいます。</p>
@@ -98,6 +101,17 @@
       <div class="dialog-actions">
         <button type="button" id="pairing-renew" hidden>新しいコードを発行する</button>
         <button type="button" id="pairing-close" class="primary">閉じる</button>
+      </div>
+    </dialog>
+
+    <dialog id="download-dialog" aria-labelledby="download-title">
+      <h2 id="download-title">アプリのダウンロード</h2>
+      <p>相手の端末のカメラで QR コードを読み取り、ブラウザで開くと、最新版の ZIP をダウンロードできます。</p>
+      <svg id="download-qr" class="qr" role="img" aria-label="アプリをダウンロードする URL の QR コード"></svg>
+      <a id="download-link" href="https://github.com/524y/oya-sapo/releases/latest/download/oya-sapo.zip" target="_blank" rel="noreferrer">https://github.com/524y/oya-sapo/releases/latest/download/oya-sapo.zip</a>
+      <p class="hint">ダウンロードした ZIP を「Files」アプリで開き、「解凍」と「完了」を順に押した後に、一覧に表示された APK を開いてインストールします。</p>
+      <div class="dialog-actions">
+        <button type="button" class="primary" data-close>閉じる</button>
       </div>
     </dialog>
 
