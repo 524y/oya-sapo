@@ -48,10 +48,10 @@ describe("画面共有の確認画面", () => {
     dump(node(title, "[0,0][900,100]"), node(deny, "[0,200][400,300]", { type: "Button" }), node(allow, "[450,200][900,300]", { type: "Button" }));
 
   it.each([
-    ["Android 11", "oya-sapoで記録やキャストを開始しますか?", "今すぐ開始", "キャンセル"],
-    ["Android 14", "oya-sapo で録画やキャストを開始しますか?", "開始", "キャンセル"],
-    ["Android 16", "oya-sapo と画面を共有しますか?", "画面を共有", "キャンセル"],
-    ["英語の端末(大文字の表示)", "Share your screen with oya-sapo?", "SHARE SCREEN", "CANCEL"],
+    ["Android 11", "おやサポで記録やキャストを開始しますか?", "今すぐ開始", "キャンセル"],
+    ["Android 14", "おやサポ で録画やキャストを開始しますか?", "開始", "キャンセル"],
+    ["Android 16", "おやサポ と画面を共有しますか?", "画面を共有", "キャンセル"],
+    ["英語の端末(大文字の表示)", "Share your screen with おやサポ?", "SHARE SCREEN", "CANCEL"],
   ])("ボタンを検索する: %s", (_name, title, allow, deny) => {
     const elements = dialog(title, allow, deny);
     expect(findConsentButton(elements, "allow")?.label).toBe(allow);
@@ -60,13 +60,13 @@ describe("画面共有の確認画面", () => {
 
   it("ほかのアプリの確認画面、未知の名前のボタン、複数の候補では、推測で選択しない", () => {
     expect(findConsentButton(dialog("別のアプリと画面を共有しますか?", "画面を共有"), "allow")).toBeUndefined();
-    expect(findConsentButton(dialog("oya-sapo と画面を共有しますか?", "次へ"), "allow")).toBeUndefined();
-    expect(findConsentButton(dialog("oya-sapo と画面を共有しますか?", "開始", "開始"), "allow")).toBeUndefined();
+    expect(findConsentButton(dialog("おやサポ と画面を共有しますか?", "次へ"), "allow")).toBeUndefined();
+    expect(findConsentButton(dialog("おやサポ と画面を共有しますか?", "開始", "開始"), "allow")).toBeUndefined();
   });
 
   it("アプリの画面にある同じ名前のボタンを選択しない", () => {
     const app = { app: "app.oyasapo" };
-    expect(findConsentButton(dump(node("oya-sapo", "[0,0][9,9]", app), node("開始", "[0,20][9,29]", app)), "allow")).toBeUndefined();
+    expect(findConsentButton(dump(node("おやサポ", "[0,0][9,9]", app), node("開始", "[0,20][9,29]", app)), "allow")).toBeUndefined();
   });
 });
 
@@ -90,7 +90,7 @@ describe("通話中の通知", () => {
     const notification = findCallNotification(dump(
       node("", "[6,261][534,479]", { id: "com.android.systemui:id/expanded", type: "FrameLayout" }),
       node("", "[6,261][534,479]", { id: "android:id/status_bar_latest_event_content", type: "FrameLayout" }),
-      node("oya-sapo", "[67,286][140,311]", { id: "android:id/app_name_text" }),
+      node("おやサポ", "[67,286][140,311]", { id: "android:id/app_name_text" }),
       node("04:59", "[158,286][202,311]", { id: "android:id/chronometer", type: "Chronometer" }),
       node("Collapse", "[457,262][529,334]", { id: "android:id/expand_button", type: "Button" }),
       node("動作確認さん", "[30,330][510,359]", { id: "android:id/title" }),
@@ -103,7 +103,7 @@ describe("通話中の通知", () => {
       node("Clear all", "[418,961][528,1033]", { id: "com.android.systemui:id/dismiss_text", type: "Button" }),
     ), "動作確認さん");
     expect(notification?.end).toMatchObject({ label: "HANG UP", bounds: { left: 12, top: 398, right: 139, bottom: 470 } });
-    expect(notification?.labels).toEqual(["oya-sapo", "04:59", "Collapse", "動作確認さん", "画面が見えています", "HANG UP"]);
+    expect(notification?.labels).toEqual(["おやサポ", "04:59", "Collapse", "動作確認さん", "画面が見えています", "HANG UP"]);
   });
 
   it("Android 16 の実際の通知から、表示されない文字を含む終了ボタンを返す", () => {

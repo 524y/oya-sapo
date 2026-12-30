@@ -56,7 +56,7 @@ import app.oyasapo.call.protocol.MAX_NAME_LENGTH
 import app.oyasapo.call.protocol.MissingItem
 import kotlinx.coroutines.launch
 
-private enum class Screen { STATUS, SETTINGS, SETUP, PAIRING }
+private enum class Screen { STATUS, SETTINGS, SETUP, PAIRING, LICENSES }
 
 private const val PAIRING_CODE_LENGTH = 8
 
@@ -83,7 +83,9 @@ fun OyaSapoApp(
     var screen by rememberSaveable { mutableStateOf(Screen.STATUS) }
     // 設定や初期設定の案内を開いている間に通話が始まった場合は、通話の画面を表示する。
     LaunchedEffect(state.isCallActive) { if (state.isCallActive) screen = Screen.STATUS }
-    BackHandler(enabled = screen != Screen.STATUS) { screen = Screen.STATUS }
+    BackHandler(enabled = screen != Screen.STATUS) {
+        screen = if (screen == Screen.LICENSES) Screen.SETTINGS else Screen.STATUS
+    }
 
     when {
         screen == Screen.SETUP || (!setupCompleted && !state.isCallActive) -> SetupScreen(
@@ -104,8 +106,10 @@ fun OyaSapoApp(
             missing = missing,
             onOpenSetup = { screen = Screen.SETUP },
             onPairAgain = { screen = Screen.PAIRING },
+            onOpenLicenses = { screen = Screen.LICENSES },
             onClose = { screen = Screen.STATUS },
         )
+        screen == Screen.LICENSES -> LicensesScreen(onClose = { screen = Screen.SETTINGS })
         else -> StatusScreen(
             state = state,
             microphoneMissing = MissingItem.MICROPHONE in missing,
@@ -233,6 +237,7 @@ private fun SettingsScreen(
     missing: Set<MissingItem>,
     onOpenSetup: () -> Unit,
     onPairAgain: () -> Unit,
+    onOpenLicenses: () -> Unit,
     onClose: () -> Unit,
 ) {
     FormScreen(stringResource(R.string.settings_title)) {
@@ -246,6 +251,9 @@ private fun SettingsScreen(
         Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME))
         Button(onClick = onPairAgain, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Text(stringResource(R.string.settings_pair_again))
+        }
+        TextButton(onClick = onOpenLicenses, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            Text(stringResource(R.string.licenses_title))
         }
         CloseButton(onClose)
     }
@@ -269,7 +277,7 @@ internal fun FormScreen(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun CloseButton(onClick: () -> Unit) {
+internal fun CloseButton(onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
         Text(stringResource(R.string.close))
     }
