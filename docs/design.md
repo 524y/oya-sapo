@@ -561,6 +561,7 @@ TURN の課金対象は、TURN サーバーから TURN クライアントへの�
 ├── worker/           Worker と Durable Object(wrangler.jsonc)
 ├── web/              閲覧ページ
 ├── protocol/         メッセージの定義と、Kotlin・TypeScript 共通のテストデータ
+├── device-test/      実機の試験のスクリプトと、端末の画面の要素を取得するプログラム(ui-dump/)
 └── docs/             設計書、設定手順、実機の確認表(device-test.md)
 ```
 

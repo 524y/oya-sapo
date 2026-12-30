@@ -97,6 +97,15 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 3. パターンに `/api/device/*` を入力し、**Add path pattern** を選択する。
 4. **Apply** を選択した後、application の **Save** を選択する。**保存するまで反映されない。** 保存の後も、約30秒間は以前の設定で動作する場合がある。
 
+### 独自ドメインの追加(任意)
+
+閲覧ページは、独自ドメインでも開けます。親アプリの接続先は、手順2で控えた `workers.dev` のホスト名のままとします。そのため、`wrangler.jsonc` の `workers_dev` は `true` のままにします。
+
+1. Worker `oya-sapo` に、独自ドメインを追加する。
+2. 作成済みの application に、追加したホスト名を登録する。application は作り直さない。作り直さなければ、`ACCESS_AUD` は変わらない。
+3. 追加したホスト名にも、公開パス `/api/device/*` を登録する。公開パスは、ホスト名ごとの設定である。
+4. 手順6の表の内容を、追加したホスト名でも確認する。
+
 ## 5. Worker の secret を登録する
 
 **Workers & Pages** > `oya-sapo` > **Settings** > **Runtime variables and secrets** で **Add variable** を選択し、次の項目を登録して **Add … variables and deploy** を選択します。手順1を省略した場合は、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` の2件だけを登録します。すべての項目で **Secret** にチェックを入れます。チェックを入れない場合は、次回のデプロイで削除されます。
@@ -132,6 +141,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 | 「端末の一覧を取得できませんでした」と表示され、Worker のログに `access_not_configured` がある | `ACCESS_TEAM_DOMAIN` または `ACCESS_AUD` が登録されていない。手順5を確認する |
 | 「端末の一覧を取得できませんでした」と表示され、Worker のログに `access_verification_failed` がある | `ACCESS_TEAM_DOMAIN` の値から、ログインを検証するための公開鍵を取得できない。値が `https://` で始まることと、チーム名が手順3で決めた名前と一致することを確認する。`errorName` が `TypeError` の場合は、`https://` が付いていない可能性が高い |
 | ログインした直後に「ログインの有効期限が切れました」と表示される | `ACCESS_AUD` の値が誤っているか、`ACCESS_TEAM_DOMAIN` に別のチームの名前を指定している。この場合も、Worker のログに `access_verification_failed` が記録される。application を作り直した場合は AUD Tag も変わる |
+| 独自ドメインで「ログインの有効期限が切れました。」と表示される | 追加したホスト名が、Access の application に登録されていない。手順4の「独自ドメインの追加」を確認する |
 | 「サーバーに接続しています」から変わらない | Worker 単位の Access が有効になっている可能性がある。Worker の **Access** タブで無効にし、手順4のホスト名単位の設定だけを使用する |
 | 接続中に「中継サーバーを使用できません」と表示される | 手順1を省略した場合は、接続が完了するまで表示される。省略していない場合は、Worker のログの `turn_unavailable` を確認する。`status` が 401 または 403 の場合は、`TURN_KEY_ID` と `TURN_KEY_API_TOKEN` の組み合わせが誤っている |
 | ビルドが Worker 名の不一致で失敗する | ダッシュボードの Worker 名を `oya-sapo` にする |
