@@ -72,20 +72,42 @@ describe("画面共有の確認画面", () => {
 
 describe("通話中の通知", () => {
   const row = (title: string, top: number, button = "通話終了") => [
-    node("", `[0,${top}][1080,${top + 300}]`, { id: "com.android.systemui:id/expandableNotificationRow", type: "FrameLayout" }),
+    node("", `[0,${top}][1080,${top + 300}]`, { id: "android:id/status_bar_latest_event_content", type: "FrameLayout" }),
     node(title, `[40,${top + 50}][900,${top + 100}]`),
-    node("", `[950,${top + 50}][1000,${top + 100}]`, { id: "android:id/expand_button", type: "ImageView" }),
+    node("", `[950,${top + 50}][1000,${top + 100}]`, { id: "android:id/expand_button", type: "Button" }),
     node(button, `[40,${top + 200}][300,${top + 280}]`, { type: "Button" }),
   ];
-  const find = (...nodes: string[]) => findCallNotification(dump(...nodes), "動作確認");
+  const find = (...nodes: string[]) => findCallNotification(dump(...nodes), "動作確認さん");
 
   it("ほかのアプリの通知に同じ名前のボタンがあっても、子の名前がある通知のボタンを返す", () => {
     expect(find(...row("タイマー", 100), ...row("動作確認さん", 500))?.end?.bounds.top).toBe(700);
     expect(find(...row("タイマー", 100))).toBeUndefined();
+    expect(find(...row("動作確認さんからのメッセージ", 100))).toBeUndefined();
   });
 
-  it("英語の名前のボタンも返す", () => {
-    expect(find(...row("動作確認さん", 100, "HANG UP"))?.end?.label).toBe("HANG UP");
+  it("Android 11 の実際の通知の一覧から、終了ボタンを返す", () => {
+    // エミュレーターで uiautomator から取得した要素のうち、通知の検索に関係する要素
+    const notification = findCallNotification(dump(
+      node("", "[6,261][534,479]", { id: "com.android.systemui:id/expanded", type: "FrameLayout" }),
+      node("", "[6,261][534,479]", { id: "android:id/status_bar_latest_event_content", type: "FrameLayout" }),
+      node("oya-sapo", "[67,286][140,311]", { id: "android:id/app_name_text" }),
+      node("04:59", "[158,286][202,311]", { id: "android:id/chronometer", type: "Chronometer" }),
+      node("Collapse", "[457,262][529,334]", { id: "android:id/expand_button", type: "Button" }),
+      node("動作確認さん", "[30,330][510,359]", { id: "android:id/title" }),
+      node("画面が見えています", "[30,360][510,389]", { id: "android:id/text" }),
+      node("HANG UP", "[12,398][139,470]", { id: "android:id/action0", type: "Button" }),
+      node("", "[6,558][534,716]", { id: "com.android.systemui:id/expanded", type: "FrameLayout" }),
+      node("", "[6,558][534,716]", { id: "android:id/status_bar_latest_event_content", type: "FrameLayout" }),
+      node("Android System", "[67,583][194,608]", { id: "android:id/app_name_text" }),
+      node("Configure physical keyboard", "[30,627][510,656]", { id: "android:id/title" }),
+      node("Clear all", "[418,961][528,1033]", { id: "com.android.systemui:id/dismiss_text", type: "Button" }),
+    ), "動作確認さん");
+    expect(notification?.end).toMatchObject({ label: "HANG UP", bounds: { left: 12, top: 398, right: 139, bottom: 470 } });
+    expect(notification?.labels).toEqual(["oya-sapo", "04:59", "Collapse", "動作確認さん", "画面が見えています", "HANG UP"]);
+  });
+
+  it("題名が一致する通知が2件ある場合は、どちらのボタンも返さない", () => {
+    expect(find(...row("動作確認さん", 100), ...row("動作確認さん", 500))).toBeUndefined();
   });
 
   it("ステータスバーに表示される、通話の経過時間を返す", () => {
