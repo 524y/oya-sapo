@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#1F5F5B</color>
+    <!-- 起動直後の背景。ui/Theme.kt の background と同じ値にする。 -->
+    <color name="background">#F4F6F5</color>
+</resources>

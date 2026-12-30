@@ -1,23 +1,32 @@
-# Cloudflare の設定手順
+# Cloudflare と Android アプリの設定手順
 
-リポジトリの所有者が、最初に1回だけ行う手順です。画面の名称は、2026年12月時点の Cloudflare の公式ドキュメントに基づきます。実際の画面では未確認です。
+リポジトリの所有者が行う手順です。手順1から8は、最初に1回だけ行います。画面の名称は、2026年12月時点の Cloudflare と Google の公式ドキュメントに基づきます。実際の画面では未確認です。
 
 ## 作業の全体像
 
 | 順序 | 作業 | 取得する値 |
 |---|---|---|
-| 1 | TURN key を作成する | `TURN_KEY_ID`、`TURN_KEY_API_TOKEN` |
+| 1 | (任意)TURN key を作成する | `TURN_KEY_ID`、`TURN_KEY_API_TOKEN` |
 | 2 | Workers Builds で GitHub リポジトリを連携し、初回のデプロイを行う | 閲覧ページのホスト名 |
 | 3 | Zero Trust を有効にし、ログイン方法を設定する | `ACCESS_TEAM_DOMAIN` |
 | 4 | Access の application と Public path override を設定する | `ACCESS_AUD` |
 | 5 | Worker の secret を登録する | - |
 | 6 | 動作を確認する | - |
+| 7 | Android アプリの署名鍵を作成し、保管する | 署名鍵の SHA-256 フィンガープリント |
+| 8 | Google の限定配布アカウントを作成し、パッケージ名を登録する | - |
+| 9 | 配布用の APK を作成し、親の端末にインストールする | - |
+
+手順7と8は、Cloudflare の設定を待たずに行えます。ただし、手順8で所有の証明を求められた場合は、手順9で作成する APK が必要になります。APK の作成には手順2のホスト名を使用するため、先に手順2を完了してください。
 
 手順5が完了するまで、API はすべての要求を拒否します。手順2から4の間は、閲覧ページの画面だけが URL を知っている人に表示されますが、端末の登録や通話はできません。
 
 作業の前に、Cloudflare アカウントの2要素認証を有効にしてください。
 
-## 1. TURN key を作成する
+## 1. (任意)TURN key を作成する
+
+TURN は、親の端末と閲覧ページが直接通信できない場合に、通信を中継する。省略しても、直接通信できる回線の組み合わせでは通話できる。モバイル回線や一部の Wi-Fi では、直接通信できずに接続に失敗する場合がある。[device-test.md](device-test.md) の 2-2 と 3-1 の結果を確認してから、後で追加することもできる。
+
+省略する場合は、手順2に進む。
 
 1. [Cloudflare のダッシュボード](https://dash.cloudflare.com/)で **Realtime** > **TURN Server** を開く。
 2. TURN key を作成する。名前は `oya-sapo` とする。
@@ -98,7 +107,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 ## 5. Worker の secret を登録する
 
-**Workers & Pages** > `oya-sapo` > **Settings** > **Variables and Secrets** で **Add** を選択し、次の4件を登録して **Deploy** を選択します。種類はすべて **Secret** とします。種類を Text にすると、次回のデプロイで削除されます。
+**Workers & Pages** > `oya-sapo` > **Settings** > **Variables and Secrets** で **Add** を選択し、次の項目を登録して **Deploy** を選択します。手順1を省略した場合は、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` の2件だけを登録します。種類はすべて **Secret** とします。種類を Text にすると、次回のデプロイで削除されます。
 
 | Variable name | 値 |
 |---|---|
@@ -122,19 +131,131 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 | WebSocket が接続できる | 「待機する」を押す | 「サーバーに接続しています」から「待機中」に変わる |
 | ペアリングコードを発行できる | 「端末を追加」を押す | 8桁のコードが表示される |
 
-音声と画面の確認は、Android アプリの完成後に行います。
+音声の確認は、手順9の後に行います。
 
 ### 期待する結果にならない場合
 
 | 状況 | 原因と対処 |
 |---|---|
-| 「端末の一覧を取得できませんでした」と表示される | Worker のログに `access_not_configured` がある場合は、`ACCESS_TEAM_DOMAIN` または `ACCESS_AUD` が登録されていない。手順5を確認する |
-| ログインした直後に「ログインの有効期限が切れました」と表示される | `ACCESS_TEAM_DOMAIN` または `ACCESS_AUD` の値が誤っている。application を作り直した場合は AUD Tag も変わる |
+| 「端末の一覧を取得できませんでした」と表示され、Worker のログに `access_not_configured` がある | `ACCESS_TEAM_DOMAIN` または `ACCESS_AUD` が登録されていない。手順5を確認する |
+| 「端末の一覧を取得できませんでした」と表示され、Worker のログに `access_verification_failed` がある | `ACCESS_TEAM_DOMAIN` の値から、ログインを検証するための公開鍵を取得できない。値が `https://` で始まることと、チーム名が手順3で決めた名前と一致することを確認する。`errorName` が `TypeError` の場合は、`https://` が付いていない可能性が高い |
+| ログインした直後に「ログインの有効期限が切れました」と表示される | `ACCESS_AUD` の値が誤っているか、`ACCESS_TEAM_DOMAIN` に別のチームの名前を指定している。この場合も、Worker のログに `access_verification_failed` が記録される。application を作り直した場合は AUD Tag も変わる |
 | 「サーバーに接続しています」から変わらない | Worker 単位の Access が有効になっている可能性がある。Worker の **Access** タブで無効にし、手順4のホスト名単位の設定だけを使用する |
-| 通話中に「中継サーバーを使用できません」と表示される | Worker のログの `turn_unavailable` を確認する。`status` が 401 または 403 の場合は、`TURN_KEY_ID` と `TURN_KEY_API_TOKEN` の組み合わせが誤っている |
+| 接続中に「中継サーバーを使用できません」と表示される | 手順1を省略した場合は、接続が完了するまで表示される。省略していない場合は、Worker のログの `turn_unavailable` を確認する。`status` が 401 または 403 の場合は、`TURN_KEY_ID` と `TURN_KEY_API_TOKEN` の組み合わせが誤っている |
 | ビルドが Worker 名の不一致で失敗する | ダッシュボードの Worker 名を `oya-sapo` にする |
 
 ログは、Worker の **Observability** で確認できます。トークン、ペアリングコード、SDP、ICE candidate は記録されません。
+
+## 7. Android アプリの署名鍵を作成する
+
+署名鍵は、アプリの更新が同じ作成者によるものであることを Android が確認するために使用します。**署名鍵を失うと、インストール済みのアプリを更新できなくなり、手順8の登録もやり直しになります。**
+
+1. リポジトリの外に、鍵を保管するディレクトリを作成する。
+2. そのディレクトリで次のコマンドを実行する。`keytool` は JDK に含まれる。
+
+   ```bash
+   keytool -genkeypair -keystore oyasapo-release.jks -storetype PKCS12 \
+     -alias oyasapo -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=oya-sapo"
+   ```
+
+3. パスワードを入力する。半角の英数字と記号だけを使用し、パスワード管理ツールで生成して保存する。**`\` は使用しない。** 手順9の `local.properties` では `\` がエスケープ文字として扱われ、パスワードの不一致や読み込みの失敗が発生するためである。
+4. SHA-256 フィンガープリントを表示し、控える。手順8で使用する。フィンガープリントは公開しても問題ない。
+
+   ```bash
+   keytool -list -v -keystore oyasapo-release.jks -alias oyasapo
+   ```
+
+5. `oyasapo-release.jks` を、PC とは別の場所(パスワード管理ツールの添付ファイル、暗号化した USB メモリなど)に**2か所以上**保管する。保管した複製に手順4のコマンドを実行し、同じ値が表示されることを確認する。
+
+鍵とパスワードを、リポジトリ、Issue、チャットに書き込まないでください。`*.jks` と `*.keystore` は `.gitignore` の対象に含まれています。
+
+## 8. Google の限定配布アカウントで登録する
+
+2027年から、Google Play 以外で配布するアプリにも、開発者とパッケージ名の登録が必要になります。日本での開始日は公表されていません。背景は[設計書](design.md)の第10章を参照してください。
+
+### アカウントの作成
+
+事前に、使用する Google アカウントの2段階認証プロセスを有効にし、連絡用のメールアドレスを用意します。
+
+1. [Android Developer Console](https://android.google.com/developerconsole/developers) を開き、Google アカウントでログインする。
+2. アカウントの種類で **limited distribution** を選択する。料金と身分証明書の提出は不要である。限定配布から通常の配布には変更できるが、逆の変更はできない。
+3. Google のお支払いプロファイル(氏名と住所)を関連付け、連絡用のメールアドレスを登録する。
+
+### パッケージ名の登録
+
+1. **Packages** のページを開き、パッケージ名に `app.oyasapo` を入力する。
+2. 手順7で控えた SHA-256 フィンガープリントを入力する。状態が **In review** になる。
+3. 所有の証明を求められた場合は、表示された文字列をファイルに保存し、署名した APK をアップロードする。
+   - 文字列を保存するファイルの名前と場所は、画面の指示に従う。APK の assets ディレクトリに含める必要があるため、このリポジトリでは `app/src/main/assets/` に作成する。
+   - APK は手順9の1から5で作成する。手順2で控えたホスト名が必要になる。
+4. 状態が **Registered** になり、メールで通知されるのを待つ。
+
+一度も配布していないパッケージ名を、所有の証明なしで登録できるかは確認できていません。
+
+### 親の端末の登録
+
+登録できる端末は50台までです。日本で登録が必須になるまでは、この操作は不要です。次の手順は、公式ヘルプの検索結果の要約に基づきます。ヘルプの本文は確認できていません。
+
+1. Android Developer Console で端末を追加し、識別用の名前を入力する。
+2. 親の端末が手元にある場合は、表示された QR コードを端末で読み取る。手元にない場合は、表示されたリンクを親に送る。リンクの有効期限は7日間である。
+3. 親の端末で内容を確認して同意し、表示された認証コードを Android Developer Console に入力する。
+
+## 9. 配布用の APK を作成する
+
+この手順は、署名鍵を保管している PC で行います。必要な開発環境は [README.md](../README.md) を参照してください。
+
+1. リポジトリ直下の `local.properties` に次の内容を追加する。このファイルは `.gitignore` の対象に含まれている。`<ホスト名>` は、手順2で控えたホスト名に置き換える。Windows の場合も、パスの区切りには `/` を使用する。
+
+   ```properties
+   oyasapo.serverUrl=https://<ホスト名>
+   oyasapo.keystoreFile=/path/to/oyasapo-release.jks
+   oyasapo.keystorePassword=<手順7のパスワード>
+   oyasapo.keyAlias=oyasapo
+   ```
+
+   パスワードをファイルに保存しない場合は、代わりに環境変数で指定する。
+
+   | `local.properties` での名前 | 環境変数 |
+   |---|---|
+   | `oyasapo.serverUrl` | `OYASAPO_SERVER_URL` |
+   | `oyasapo.keystoreFile` | `OYASAPO_KEYSTORE_FILE` |
+   | `oyasapo.keystorePassword` | `OYASAPO_KEYSTORE_PASSWORD` |
+   | `oyasapo.keyAlias` | `OYASAPO_KEY_ALIAS` |
+
+2. 2回目以降の配布では、`app/build.gradle.kts` の `versionCode` を1つ増やし、`versionName` を変更する。`versionCode` が前回以下の場合は、端末での更新に失敗する。
+3. APK を作成する。Windows では `gradlew.bat` を使用する。
+
+   ```bash
+   ./gradlew assembleRelease
+   ```
+
+4. `app/build/outputs/apk/release/app-release.apk` が作成されたことを確認する。`app-release-unsigned.apk` が作成された場合は、署名鍵の設定が読み込まれていない。
+5. 署名を確認する。`apksigner` は、Android SDK の `build-tools/<バージョン>/` にある。表示される SHA-256 の値が、手順7で控えた値と一致することを確認する(区切りの `:` と大文字・小文字の違いは無視する)。
+
+   ```bash
+   apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+   ```
+
+6. APK を親の端末に送り(Quick Share、Google ドライブなど)、端末でファイルを開いてインストールする。提供元不明のアプリに関する確認が表示された場合は、使用したアプリからのインストールを許可する。
+7. アプリを開き、「はじめの設定」の案内に沿って、次の項目を設定する。設定画面で変更した後に戻るボタンでアプリに戻ると、次の項目に進む。
+
+   | 項目 | 操作 |
+   |---|---|
+   | マイク | 「許可する」を押し、「アプリの使用時のみ」を選択する |
+   | 通知(Android 13 以降) | 「許可する」を押し、通知を許可する |
+   | 他のアプリの上に重ねて表示 | 「設定画面を開く」を押し、一覧から「oya-sapo」を選択してオンにする |
+   | 使用していないときの制限の解除 | 「設定画面を開く」を押し、画面をいちばん下まで動かして、「使用していない」で始まるスイッチをオフにする。Android 12 では、「使用されていないアプリ」の下にある「権限を削除して空き容量を増やす」をオフにする。Android 11 では、「権限」を押し、「アプリが使用されていない場合に権限を削除」をオフにする |
+
+   Android 15 以降で「他のアプリの上に重ねて表示」をオンにできない場合は、案内の「アプリ情報を開く」を押し、右上の「︙」から「制限付き設定を許可」を選択した後に、もう一度オンにする。
+
+   マイク以外の項目は「あとで設定する」で後回しにできる。残っている項目は、閲覧ページの端末の一覧に表示される。
+8. 閲覧ページの「端末を追加」で発行したコードと、端末名を入力する。
+9. 閲覧ページで「待機する」を押し、親の端末でアプリを開く。画面共有の確認画面で「開始」(Android のバージョンによっては「今すぐ開始」または「画面を共有」)を押し、双方の声が届くことと、親の端末の画面が閲覧ページに表示されることを確認する。
+10. 親の端末の通知の一覧を開いて通話中の通知の「通話終了」を押すか、閲覧ページの「終了」を押して、通話を終了する。通知を許可していない場合は、アプリを開いて「終了」を押す。
+
+端末を登録し直す場合と、残っている設定を行う場合は、アプリの状態の画面を長押しして設定を開きます。
+
+登録し直しても、以前の登録は閲覧ページの端末の一覧に残ります。「最後の接続」の日時で以前の登録を判別し、「登録を解除」を押して削除してください。
 
 ## 参照した資料
 
@@ -145,3 +266,6 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 - [Worker での Access と WebSocket の制限](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
 - [セッションの有効期間](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
 - [Worker の secret](https://developers.cloudflare.com/workers/configuration/secrets/)
+- [Google: 限定配布アカウント](https://developer.android.com/developer-verification/guides/limited-distribution)、[端末の追加(公式ヘルプ。本文は未確認)](https://support.google.com/android-developer-console/answer/17131204)
+- [Google: Android Developer Console とパッケージ名の登録](https://developer.android.com/developer-verification/guides/android-developer-console)
+- [Google: 開発者確認の FAQ](https://developer.android.com/developer-verification/guides/faq)

@@ -64,6 +64,16 @@ export const SCREEN_REASONS = [
 ] as const;
 export type ScreenReason = (typeof SCREEN_REASONS)[number];
 
+/** 親の端末で不足している設定。重要な順に並べる。 */
+export const MISSING_ITEMS = [
+  "microphone",
+  "notifications",
+  "overlay",
+  /** Android の「使用していないアプリ」の制限が有効で、権限が自動で取り消される可能性がある。 */
+  "unused_app_restrictions",
+] as const;
+export type MissingItem = (typeof MISSING_ITEMS)[number];
+
 export const ERROR_CODES = [
   "bad_message",
   "unsupported_version",
@@ -114,6 +124,13 @@ const definitions = {
     displayName: nullable(name),
     /** 別の端末がサポート中の場合は true。 */
     busy: bool,
+  }),
+  /**
+   * 親の端末で不足している設定の報告。空の配列は不足がないことを示す。
+   * サーバーは端末ごとに保存し、通話中の子に転送する。
+   */
+  "device.status": define(["device"], "none", {
+    missing: array(oneOf(MISSING_ITEMS), MISSING_ITEMS.length),
   }),
   "call.start": define(["device"], "none", {}),
   "call.started": define(["server"], "required", { iceServers: array(iceServer, 8), peerName: name }),

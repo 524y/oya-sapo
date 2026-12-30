@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.base.json",
+  // Node.js が TypeScript を直接実行するため、変換が必要な構文を使用しない。
+  "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"], "erasableSyntaxOnly": true },
+  "include": ["src", "test", "*.ts"]
+}

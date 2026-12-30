@@ -11,6 +11,8 @@ import type { Env } from "../src/env.ts";
 import { FamilyHub as ProductionFamilyHub } from "../src/family-hub.ts";
 
 const DEV_AUTH_MARKER = "oya-sapo-dev-auth";
+/** 10.0.2.2 は、Android エミュレーターからホストの 127.0.0.1 に接続するためのアドレス。 */
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "10.0.2.2"];
 
 export class FamilyHub extends ProductionFamilyHub {
   /** ローカルでは直接通信するため、TURN の認証情報を取得しない。 */
@@ -23,7 +25,7 @@ const handle = createFetchHandler(async () => ({ ok: true, viewer: { email: "tar
 
 export default {
   async fetch(request, env) {
-    if (!["localhost", "127.0.0.1"].includes(new URL(request.url).hostname)) {
+    if (!LOCAL_HOSTS.includes(new URL(request.url).hostname)) {
       return new Response("ローカル開発専用です", { status: 403 });
     }
     // ブラウザの WebSocket は Authorization ヘッダーを送信できない。親役のテストページは

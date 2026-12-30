@@ -64,6 +64,45 @@ it("30秒ごとに ping を送信し、10秒以内に応答がなければ接続
   signaling.stop();
 });
 
+it("ページの処理が90秒以上停止していた場合は、ping を再開せずに接続し直す", () => {
+  const signaling = new Signaling("wss://example.com", handlers);
+  sockets[0]!.open();
+  vi.advanceTimersByTime(30_000);
+  sockets[0]!.onmessage!({ data: "pong" });
+  // 停止中は、時刻だけが進み、タイマーは実行されない。
+  vi.setSystemTime(Date.now() + 90_000);
+  vi.advanceTimersByTime(30_000);
+  expect(sockets[0]!.sent).toEqual(["ping"]);
+  expect(handlers.onDown).toHaveBeenCalledWith(true);
+  vi.advanceTimersByTime(700);
+  expect(sockets).toHaveLength(2);
+  signaling.stop();
+});
+
+it("停止していたページを再び表示した場合は、次の ping を待たずに接続し直す", () => {
+  const signaling = new Signaling("wss://example.com", handlers);
+  sockets[0]!.open();
+  vi.setSystemTime(Date.now() + 200_000);
+  window.dispatchEvent(new Event("visibilitychange"));
+  expect(handlers.onDown).toHaveBeenCalledWith(true);
+  signaling.stop();
+  window.dispatchEvent(new Event("visibilitychange"));
+  expect(handlers.onDown).toHaveBeenCalledOnce();
+});
+
+it("背面のページのタイマーが1分間隔に制限されても、接続を維持する", () => {
+  const signaling = new Signaling("wss://example.com", handlers);
+  sockets[0]!.open();
+  for (let i = 0; i < 5; i++) {
+    vi.setSystemTime(Date.now() + 30_000);
+    vi.advanceTimersByTime(30_000);
+    sockets[0]!.onmessage!({ data: "pong" });
+  }
+  expect(handlers.onDown).not.toHaveBeenCalled();
+  expect(sockets[0]!.sent).toHaveLength(5);
+  signaling.stop();
+});
+
 it("停止した後は再接続しない", () => {
   const signaling = new Signaling("wss://example.com", handlers);
   sockets[0]!.open();

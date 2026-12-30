@@ -19,7 +19,7 @@ export class RtcCall {
 
   constructor(
     iceServers: IceServer[],
-    private readonly microphone: MediaStreamTrack,
+    private microphone: MediaStreamTrack,
     private readonly handlers: Handlers,
   ) {
     // ?relay=1 を付けて開くと TURN 経由を強制する(設計書 第11章の実機の確認項目2)。
@@ -47,7 +47,7 @@ export class RtcCall {
   acceptOffer(sdp: string): void {
     this.enqueue(async () => {
       await this.pc.setRemoteDescription({ type: "offer", sdp });
-      const audio = this.pc.getTransceivers().find((t) => t.receiver.track.kind === "audio");
+      const audio = this.audioTransceiver();
       if (audio) {
         audio.direction = "sendrecv";
         await audio.sender.replaceTrack(this.microphone);
@@ -68,9 +68,20 @@ export class RtcCall {
     });
   }
 
+  /** 送信する音声を、新しく取得したマイクに切り替える。再ネゴシエーションは行わない。 */
+  setMicrophone(microphone: MediaStreamTrack): void {
+    this.microphone = microphone;
+    this.enqueue(async () => { await this.audioTransceiver()?.sender.replaceTrack(microphone); });
+  }
+
   close(): void {
     this.pc.onicecandidate = this.pc.ontrack = this.pc.oniceconnectionstatechange = null;
     this.pc.close();
+  }
+
+  /** offer を適用する前は undefined。 */
+  private audioTransceiver(): RTCRtpTransceiver | undefined {
+    return this.pc.getTransceivers().find((t) => t.receiver.track.kind === "audio");
   }
 
   private async addCandidate(candidate: RTCIceCandidateInit): Promise<void> {

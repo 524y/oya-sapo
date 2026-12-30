@@ -1,5 +1,6 @@
 import { issuePairingCode, listDevices, LoginRequiredError, renameDevice, revokeDevice, type Device } from "./api.ts";
 import { button, byId, setText } from "./dom.ts";
+import { missingWarnings } from "./labels.ts";
 
 const POLL_INTERVAL = 3_000;
 
@@ -53,6 +54,17 @@ function render(): void {
         ? `最後の接続: ${dateFormat.format(device.lastSeenAt)}`
         : "まだ接続していません";
       info.append(name, seen);
+      const warnings = missingWarnings(device.missing ?? []);
+      if (warnings.length > 0) {
+        const heading = document.createElement("p");
+        heading.textContent = "この端末は、最後に接続した時点で次の設定が不足しています。";
+        const items = document.createElement("ul");
+        items.append(...warnings.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+        const warning = document.createElement("div");
+        warning.className = "message warning";
+        warning.append(heading, items);
+        info.append(warning);
+      }
       const actions = document.createElement("div");
       actions.className = "actions";
       const renameButton = button("名前を変更", () => {
@@ -123,6 +135,8 @@ export function initDevices(handlers: { onLoginRequired: () => void }): void {
   pairing.dialog.addEventListener("close", () => {
     clearTimeout(timer);
     setText(pairing.code, "");
+    // 登録の検知後に、端末が最初の接続を完了している場合がある。
+    void refreshDevices();
   });
   for (const element of document.querySelectorAll<HTMLElement>("[data-close]")) {
     element.addEventListener("click", () => element.closest("dialog")!.close());

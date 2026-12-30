@@ -19,6 +19,26 @@ test("端末名の変更と登録の解除", async ({ browser }) => {
   await close();
 });
 
+test("ペアリングの画面を閉じると、登録後の接続の状態を一覧に反映する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await viewer.goto("/");
+  await parent.goto("/test-page/parent");
+  const item = viewer.locator("#devices > li").filter({ hasText: "一覧の確認用の端末" });
+  await viewer.getByRole("button", { name: "端末を追加" }).click();
+  const code = viewer.locator("#pairing-code");
+  await expect(code).toHaveText(/^\d{4} \d{4}$/);
+  await parent.getByLabel("ペアリングコード").fill((await code.textContent())!);
+  await parent.getByLabel("端末名").fill("一覧の確認用の端末");
+  await parent.getByRole("button", { name: "登録する" }).click();
+  await expect(viewer.getByText("「一覧の確認用の端末」を登録しました。")).toBeVisible();
+  await expect(item).toContainText("まだ接続していません");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expect(parent.getByRole("status")).toContainText("準備を待っています");
+  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await expect(item).toContainText("最後の接続");
+  await close();
+});
+
 test("別のページで待機すると、前のページの待機を解除する", async ({ context }) => {
   const [first, second] = [await context.newPage(), await context.newPage()];
   for (const page of [first, second]) {
@@ -54,4 +74,13 @@ test("セキュリティヘッダーを付けて配信する", async ({ request 
   const headers = (await request.get("/")).headers();
   expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers["permissions-policy"]).toContain("microphone=(self)");
+});
+
+test("開発サーバーは、ローカルと Android エミュレーター以外のホスト名を拒否する", async ({ request }) => {
+  // 許可したホスト名では、GET に対応していないため 405 を返す。
+  const status = async (host: string) =>
+    (await request.get("/api/device/pair", { headers: { Host: host } })).status();
+  expect(await status("localhost:8787")).toBe(405);
+  expect(await status("10.0.2.2:8787")).toBe(405);
+  expect(await status("example.com")).toBe(403);
 });

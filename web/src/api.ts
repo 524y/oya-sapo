@@ -1,8 +1,12 @@
+import type { MissingItem } from "@oya-sapo/protocol";
+
 export interface Device {
   id: string;
   name: string;
   createdAt: number;
   lastSeenAt: number | null;
+  /** 端末で不足している設定。端末が一度も報告していない場合は null。 */
+  missing: MissingItem[] | null;
 }
 
 /** Access のセッションが切れている。ページを再読み込みするとログイン画面が表示される。 */

@@ -1,7 +1,10 @@
-import { runInDurableObject } from "cloudflare:test";
+import type { MissingItem } from "@oya-sapo/protocol";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { generateDeviceToken, generatePairingCode } from "../src/credentials.ts";
-import { advance, connectDevice, hub, issueCode, pair, pairDevice, viewerRequest } from "./helpers.ts";
+import {
+  advance, callRow, connectDevice, connectViewer, hub, issueCode, pair, pairDevice, settle, startCall, viewerRequest,
+} from "./helpers.ts";
 
 const wrong = (code: string) => String((Number(code) + 1) % 100_000_000).padStart(8, "0");
 
@@ -15,7 +18,7 @@ describe("ペアリング", () => {
     await connectDevice(token);
     const { devices } = await (await viewerRequest("/api/viewer/devices")).json<{ devices: object[] }>();
     expect(devices).toEqual([
-      { id: deviceId, name: "母のスマホ", createdAt: expect.any(Number), lastSeenAt: expect.any(Number) },
+      { id: deviceId, name: "母のスマホ", createdAt: expect.any(Number), lastSeenAt: expect.any(Number), missing: null },
     ]);
   });
 
@@ -98,6 +101,92 @@ describe("端末の管理", () => {
     expect(await (await viewerRequest("/api/viewer/devices")).json()).toEqual({ devices: [] });
     expect((await viewerRequest(path, { method: "DELETE" })).status).toBe(404);
     expect((await viewerRequest(path, { method: "PATCH", body: { name: "端末" } })).status).toBe(404);
+  });
+});
+
+describe("端末の権限の不足", () => {
+  const listMissing = async () => {
+    const { devices } = await (await viewerRequest("/api/viewer/devices"))
+      .json<{ devices: { id: string; missing: MissingItem[] | null }[] }>();
+    return Object.fromEntries(devices.map(({ id, missing }) => [id, missing]));
+  };
+
+  it("端末ごとに保存し、一覧に含める。休止からの復帰後も維持する", async () => {
+    const [first, second] = [await pairDevice("母のスマホ"), await pairDevice("父のタブレット")];
+    const device = await connectDevice(first.token);
+    device.send({ type: "device.status", missing: ["overlay", "microphone"] });
+    await settle();
+    expect(await listMissing()).toEqual({ [first.deviceId]: ["overlay", "microphone"], [second.deviceId]: null });
+    await evictDurableObject(hub());
+    expect(await listMissing()).toMatchObject({ [first.deviceId]: ["overlay", "microphone"] });
+    device.send({ type: "device.status", missing: [] });
+    await settle();
+    expect(await listMissing()).toEqual({ [first.deviceId]: [], [second.deviceId]: null });
+    await device.expectNone("error");
+  });
+
+  it("形式が誤っている場合は、保存した内容を変更しない", async () => {
+    const { deviceId, token } = await pairDevice();
+    const device = await connectDevice(token);
+    device.send({ type: "device.status", missing: ["notifications"] });
+    device.sendRaw(JSON.stringify({ v: 1, type: "device.status", missing: ["camera"] }));
+    expect(await device.next("error")).toMatchObject({ code: "bad_message" });
+    expect(await listMissing()).toEqual({ [deviceId]: ["notifications"] });
+  });
+
+  it("通話の開始時と、通話中に変わった場合に、通話中の子だけに通知する", async () => {
+    const { token } = await pairDevice();
+    const viewer = await connectViewer();
+    viewer.send({ type: "viewer.standby", active: true, displayName: "太郎" });
+    await settle();
+    const device = await connectDevice(token);
+    device.send({ type: "device.status", missing: ["overlay"] });
+    await viewer.expectNone("device.status");
+    device.send({ type: "call.start" });
+    await viewer.next("call.started");
+    expect(await viewer.next("device.status")).toEqual({ type: "device.status", missing: ["overlay"] });
+
+    const bystander = await connectViewer("hanako@example.com");
+    device.send({ type: "device.status", missing: [] });
+    expect(await viewer.next("device.status")).toEqual({ type: "device.status", missing: [] });
+    // 別の端末の状態は、通話中の子に通知しない。
+    const other = await connectDevice((await pairDevice("父のタブレット")).token);
+    other.send({ type: "device.status", missing: ["microphone"] });
+    await viewer.expectNone("device.status");
+    await bystander.expectNone("device.status");
+  });
+
+  it("一度も受信していない端末との通話では、通知しない", async () => {
+    const { viewer } = await startCall();
+    await viewer.expectNone("device.status");
+  });
+
+  it("通話中に再接続した親と子の、両方の最新の状態を子に通知する", async () => {
+    const { viewer, callId, token } = await startCall();
+    // 親は、再接続後の call.resume より先に送信する。
+    const device = await connectDevice(token);
+    device.send({ type: "device.status", missing: ["microphone"] });
+    device.send({ type: "call.resume", callId });
+    expect(await viewer.next("device.status")).toMatchObject({ missing: ["microphone"] });
+    viewer.close();
+    await settle();
+    device.send({ type: "device.status", missing: ["notifications"] });
+    await settle();
+    const resumed = await connectViewer();
+    resumed.send({ type: "call.resume", callId });
+    expect(await resumed.next("device.status")).toMatchObject({ missing: ["notifications"] });
+    expect(await callRow(callId)).toMatchObject({ state: "active" });
+  });
+
+  it("列を追加する前のデータベースを移行し、登録済みの端末を維持する", async () => {
+    const { deviceId, token } = await pairDevice("母のスマホ");
+    await runInDurableObject(hub(), (_, state) => { state.storage.sql.exec("ALTER TABLE devices DROP COLUMN missing"); });
+    await evictDurableObject(hub());
+    expect(await listMissing()).toEqual({ [deviceId]: null });
+    const device = await connectDevice(token);
+    device.send({ type: "device.status", missing: ["overlay"] });
+    await settle();
+    expect(await listMissing()).toEqual({ [deviceId]: ["overlay"] });
   });
 });
 

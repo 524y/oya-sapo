@@ -1,5 +1,5 @@
 import {
-  keepsStandby, type EndReason, type Message, type MessageOf,
+  keepsStandby, type EndReason, type Message, type MessageOf, type MissingItem,
 } from "@oya-sapo/protocol";
 import { RtcCall } from "./rtc.ts";
 import { Signaling, type Incoming } from "./signaling.ts";
@@ -16,6 +16,8 @@ export interface SessionState {
   online: boolean;
   notice: Notice | null;
   muted: boolean;
+  /** マイクが取り外され、別のマイクも取得できない。 */
+  micLost: boolean;
   call: CallView | null;
 }
 export interface CallView {
@@ -29,6 +31,8 @@ export interface CallView {
   /** 継続の確認の期限(performance.now() の値) */
   confirmUntil: number | null;
   relayUnavailable: boolean;
+  /** 相手の端末で不足している設定 */
+  missing: MissingItem[];
 }
 
 interface Handlers {
@@ -38,8 +42,14 @@ interface Handlers {
   onConnectFailed(): void;
 }
 
-const INITIAL: SessionState = { phase: "idle", online: false, notice: null, muted: false, call: null };
+const INITIAL: SessionState = {
+  phase: "idle", online: false, notice: null, muted: false, micLost: false, call: null,
+};
 const END_TIMEOUT = 10_000;
+/** 通話の開始から最初の接続までの制限時間。サーバーと親アプリと同じ値とする。 */
+const CONNECT_TIMEOUT = 30_000;
+/** ICE の切断から復帰までの制限時間。サーバーと親アプリと同じ値とする。 */
+const RECONNECT_TIMEOUT = 60_000;
 
 /** 待機から通話の終了までの状態を管理する。画面の要素は扱わない。 */
 export class Session {
@@ -50,6 +60,13 @@ export class Session {
   private callId: string | null = null;
   private displayName = "";
   private endTimer = 0;
+  /**
+   * サーバーも同じ時間制限で通話を終了するが、回線が切断されている間は、終了の通知を受信できない。
+   * マイクを使用し続けないように、ページでも時間を計測する。
+   */
+  private connectionTimer = 0;
+  /** 応答した継続の確認の期限(performance.now() の値)。この時刻までに届く確認は、応答済みの確認の再送である。 */
+  private answeredConfirmUntil = 0;
   /** WebSocket の切断中に作成したメッセージ。通話への復帰後に送信する。 */
   private queue: Message[] = [];
 
@@ -64,10 +81,8 @@ export class Session {
     this.displayName = displayName;
     this.update({ phase: "starting", notice: null, muted: false });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      this.microphone = stream.getAudioTracks()[0]!;
+      this.microphone = await this.openMicrophone();
+      navigator.mediaDevices.addEventListener("devicechange", this.recoverMicrophone);
     } catch (error) {
       this.update({ phase: "idle", notice: { type: "mic_error", name: error instanceof Error ? error.name : "" } });
       return;
@@ -118,6 +133,7 @@ export class Session {
   continueCall(): void {
     if (!this.callId) return;
     this.sendInCall({ type: "call.continue", callId: this.callId });
+    this.answeredConfirmUntil = this.state.call?.confirmUntil ?? 0;
     this.updateCall({ confirmUntil: null });
   }
 
@@ -136,11 +152,16 @@ export class Session {
 
   private handleMessage(message: Incoming): void {
     if (message.type === "call.started") return this.startCall(message);
+    if (message.type === "device.status") return this.updateCall({ missing: message.missing });
     if (!("callId" in message) || !this.callId || message.callId !== this.callId) return;
     switch (message.type) {
       case "call.ended":
         return this.handleEnded(message.reason);
       case "call.confirm":
+        // 切断中の応答はサーバーに届いていない場合があるため、表示せずにもう一度応答する。
+        if (performance.now() < this.answeredConfirmUntil) {
+          return this.sendInCall({ type: "call.continue", callId: this.callId });
+        }
         return this.updateCall({ confirmUntil: performance.now() + message.timeoutSeconds * 1000 });
       case "rtc.offer":
         return this.rtc?.acceptOffer(message.sdp);
@@ -164,10 +185,17 @@ export class Session {
   private startCall({ callId, iceServers, peerName }: MessageOf<"call.started">): void {
     if (this.state.phase !== "standby" || !this.microphone) return;
     this.callId = callId;
+    this.answeredConfirmUntil = 0;
+    this.startConnectionTimer(CONNECT_TIMEOUT, "connect_timeout");
+    let wasConnected = false;
     this.rtc = new RtcCall(iceServers, this.microphone, {
       onAnswer: (sdp) => this.sendInCall({ type: "rtc.answer", callId, sdp }),
       onCandidate: (candidate) => this.sendInCall({ type: "rtc.ice", callId, candidate }),
       onIceState: (connected) => {
+        if (connected) clearTimeout(this.connectionTimer);
+        // 最初の接続が完了するまでは、途中で失敗しても、通話の開始からの制限時間を適用し続ける。
+        else if (wasConnected) this.startConnectionTimer(RECONNECT_TIMEOUT, "connection_lost");
+        wasConnected ||= connected;
         this.updateCall({ connected });
         // 切断中は送信を保留せず、復帰時に最新の状態だけを送信する。
         this.signaling?.send({ type: "call.state", callId, state: connected ? "connected" : "disconnected" });
@@ -186,16 +214,17 @@ export class Session {
         volume: null,
         confirmUntil: null,
         relayUnavailable: false,
+        missing: [],
       },
     });
-    if (this.state.muted) this.sendInCall(this.audioState());
+    // ページが call.started を受信したことを、サーバーが確認するためにも使用する。
+    this.sendInCall(this.audioState());
   }
 
   private handleEnded(reason: EndReason): void {
     if (this.state.phase === "call" && keepsStandby(reason)) {
       // 親がアプリを開き直した。マイクを維持したまま、次の通話の開始を待つ。
-      this.rtc?.close();
-      this.rtc = null;
+      this.closeRtc();
       this.callId = null;
       this.queue = [];
       this.update({ phase: "standby", call: null });
@@ -226,9 +255,44 @@ export class Session {
     if (!this.signaling?.send(message)) this.queue.push(message);
   }
 
-  private closeMedia(): void {
+  private startConnectionTimer(timeout: number, reason: EndReason): void {
+    clearTimeout(this.connectionTimer);
+    this.connectionTimer = window.setTimeout(() => this.reset({ type: "ended", reason }), timeout);
+  }
+
+  private async openMicrophone(): Promise<MediaStreamTrack> {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const track = stream.getAudioTracks()[0]!;
+    track.addEventListener("ended", this.recoverMicrophone);
+    return track;
+  }
+
+  /** 使用中のマイクが取り外された場合に、別のマイクに切り替える。ない場合は、機器が接続されるまで待つ。 */
+  private readonly recoverMicrophone = async (): Promise<void> => {
+    const lost = this.microphone;
+    if (lost?.readyState !== "ended") return;
+    const track = await this.openMicrophone().catch(() => null);
+    // 取得中に、通話が終了したか、別のイベントで取得が完了した。
+    if (this.microphone !== lost) return track?.stop();
+    if (track) {
+      track.enabled = !this.state.muted;
+      this.microphone = track;
+      this.rtc?.setMicrophone(track);
+    }
+    this.update({ micLost: !track });
+  };
+
+  private closeRtc(): void {
+    clearTimeout(this.connectionTimer);
     this.rtc?.close();
     this.rtc = null;
+  }
+
+  private closeMedia(): void {
+    this.closeRtc();
+    navigator.mediaDevices.removeEventListener("devicechange", this.recoverMicrophone);
     this.microphone?.stop();
     this.microphone = null;
   }

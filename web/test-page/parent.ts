@@ -3,7 +3,7 @@
  * Android アプリと同じ順序でメッセージを送信する(設計書 第4章)。
  */
 import {
-  encodeMessage, parseMessage, PONG, type Message, type MessageFrom, type MessageOf,
+  encodeMessage, parseMessage, PONG, type Message, type MessageFrom, type MessageOf, type MissingItem,
 } from "@oya-sapo/protocol";
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -59,6 +59,12 @@ function sendAudioState(): void {
   if (callId) send({ type: "audio.state", callId, muted: false, micSilenced: inPhoneCall, inPhoneCall, volume });
 }
 
+/** 端末の設定の代わりに、チェックボックスで選択した項目を送信する。 */
+function sendDeviceStatus(): void {
+  const checked = byId("missing").querySelectorAll<HTMLInputElement>("input:checked");
+  send({ type: "device.status", missing: Array.from(checked, ({ value }) => value as MissingItem) });
+}
+
 function connect(): void {
   const url = new URL("/api/device/ws", location.href);
   url.protocol = "ws:";
@@ -66,6 +72,7 @@ function connect(): void {
   const socket = new WebSocket(url, ["oya-sapo-dev-auth", localStorage.getItem(TOKEN_KEY)!]);
   ws = socket;
   socket.onopen = () => {
+    sendDeviceStatus();
     if (!callId) return;
     send({ type: "call.resume", callId });
     reportIce();
@@ -207,6 +214,7 @@ byId("open").addEventListener("click", async () => {
   microphone ??= (await navigator.mediaDevices.getUserMedia({ audio: true })).getAudioTracks()[0]!;
   connect();
 });
+byId("missing").addEventListener("change", sendDeviceStatus);
 byId("allow-screen").addEventListener("click", () => void setScreen(true));
 byId("lock-screen").addEventListener("click", () => void setScreen(false));
 byId("phone-call").addEventListener("click", () => {

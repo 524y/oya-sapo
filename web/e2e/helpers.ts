@@ -5,24 +5,10 @@ export const test = base.extend({
   baseURL: async ({}, use, { parallelIndex }) => use(`http://localhost:${8787 + parallelIndex}`),
 });
 
-/** RTCPeerConnection の統計を取得できるように、生成した接続を記録する。 */
-function recordPeerConnections(): void {
-  const connections: RTCPeerConnection[] = [];
-  const Original = window.RTCPeerConnection;
-  window.RTCPeerConnection = class extends Original {
-    constructor(configuration?: RTCConfiguration) {
-      super(configuration);
-      connections.push(this);
-    }
-  };
-  Object.assign(window, { peerConnections: connections });
-}
-
 /** 子と親は別の端末のため、別のブラウザコンテキストで開く。 */
 export async function openPages(browser: Browser, viewerOptions = {}) {
   const viewerContext = await browser.newContext(viewerOptions);
   const parentContext = await browser.newContext();
-  for (const context of [viewerContext, parentContext]) await context.addInitScript(recordPeerConnections);
   const viewer = await viewerContext.newPage();
   const parent = await parentContext.newPage();
   const errors: string[] = [];
@@ -73,25 +59,52 @@ export async function expectInCall(viewer: Page, parent: Page): Promise<void> {
   await expect(parent.getByRole("status")).toContainText("つながっています");
 }
 
-/** 最新の接続で受信した音声の量。無音の場合は totalAudioEnergy が増えない。 */
-async function receivedAudio(page: Page): Promise<{ energy: number; packets: number }> {
-  return page.evaluate(async () => {
-    const pc = (window as unknown as { peerConnections: RTCPeerConnection[] }).peerConnections.at(-1)!;
-    let result = { energy: 0, packets: 0 };
-    for (const report of (await pc.getStats()).values()) {
-      if (report.type === "inbound-rtp" && report.kind === "audio") {
-        result = { energy: report.totalAudioEnergy ?? 0, packets: report.packetsReceived ?? 0 };
-      }
+/** Chromium の疑似マイクが0.5秒ごとに出す音の周波数(Hz) */
+const FAKE_MICROPHONE_FREQUENCY = 400;
+
+/**
+ * ページで再生している受信音声の、最も強い周波数(Hz)。無音の場合は 0、再生していない場合は null を返す。
+ *
+ * getStats() の totalAudioEnergy は、相手が無音を送信していてもわずかに増えるため、音の有無の
+ * 判定には使用しない。
+ */
+export function dominantFrequency(page: Page): Promise<number | null> {
+  return page.locator("#voice").evaluate(async (audio: HTMLAudioElement) => {
+    const stream = audio.srcObject as MediaStream | null;
+    if (!stream || audio.paused || audio.muted || audio.volume === 0) return null;
+    const context = new AudioContext();
+    // 解析する長さ(約0.7秒)を疑似マイクの音の間隔より長くし、1回の解析に必ず音が含まれるようにする。
+    const analyser = new AnalyserNode(context, { fftSize: 32768 });
+    context.createMediaStreamSource(stream).connect(analyser);
+    const { sampleRate } = context;
+    const deadline = performance.now() + 5_000;
+    while (context.currentTime < analyser.fftSize / sampleRate + 0.1) {
+      if (performance.now() > deadline) throw new Error(`音を解析できません: ${context.state}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    return result;
+    const levels = new Float32Array(analyser.frequencyBinCount);
+    analyser.getFloatFrequencyData(levels);
+    await context.close();
+    const max = Math.max(...levels);
+    // 疑似マイクの音は約 -50dB、無音は -140dB 以下になる。
+    return max < -80 ? 0 : (levels.indexOf(max) * sampleRate) / analyser.fftSize;
   });
 }
 
-/** 疑似マイクの音が届き、再生されていることを確認する。 */
-export async function expectAudio(page: Page): Promise<void> {
-  const before = await receivedAudio(page);
-  await expect.poll(async () => (await receivedAudio(page)).energy, { message: "受信した音声" }).toBeGreaterThan(before.energy);
-  expect(await page.locator("#voice").evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(false);
+/** 相手が送信した音(既定は疑似マイクの音)が届き、再生されていることを確認する。 */
+export async function expectAudio(
+  page: Page, { frequency = FAKE_MICROPHONE_FREQUENCY, timeout = 15_000 } = {},
+): Promise<void> {
+  await expect
+    .poll(async () => Math.abs(((await dominantFrequency(page)) ?? 0) - frequency), {
+      message: "受信した音と送信した音の周波数の差", timeout,
+    })
+    .toBeLessThan(30);
+}
+
+/** 音声の再生を続けたまま、相手の音が届いていないことを確認する。 */
+export async function expectSilence(page: Page): Promise<void> {
+  await expect.poll(() => dominantFrequency(page), { message: "受信した音の周波数(無音は 0)" }).toBe(0);
 }
 
 /** 受信した映像の画素を調べる。親役のテストページは、上半分を rgb(0, 128, 255) で塗る。 */
@@ -125,8 +138,11 @@ export async function interceptSignaling(viewer: Page) {
       control.route!.onClose(() => {});
       await control.route!.close({ code: 1011 });
       if (serverNotices) await control.server!.close({ code: 1000 });
+      else control.staleServer = control.server;
     },
     server: null as WebSocketRoute | null,
+    /** disconnect で残した、サーバー側の古い接続 */
+    staleServer: null as WebSocketRoute | null,
   };
   await viewer.routeWebSocket("**/api/viewer/ws", (route) => {
     if (control.blocked) {

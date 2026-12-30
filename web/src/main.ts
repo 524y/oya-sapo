@@ -1,7 +1,7 @@
 import { listDevices, LoginRequiredError } from "./api.ts";
 import { initDevices, refreshDevices } from "./devices.ts";
 import { byId, setText } from "./dom.ts";
-import { callWarnings, formatDuration, noticeLabel, screenLabel } from "./labels.ts";
+import { callWarnings, formatDuration, MIC_LOST_WARNING, noticeLabel, screenLabel } from "./labels.ts";
 import { Session, type SessionState } from "./session.ts";
 
 const NAME_KEY = "oya-sapo.displayName";
@@ -37,7 +37,11 @@ const session = new Session({
 });
 
 let previousPhase: SessionState["phase"] = "idle";
+let previousOnline = false;
 let ticker = 0;
+/** 音量の操作中は、端末から届いた値を反映しない。 */
+let adjustingVolume = false;
+let volumeTimer = 0;
 
 function render(state: SessionState): void {
   const { phase, call } = state;
@@ -49,6 +53,16 @@ function render(state: SessionState): void {
   startButton.disabled = phase !== "idle";
   setText(startButton, phase === "starting" ? "マイクを準備しています" : "待機する");
   setText(byId("standby-status"), state.online ? "待機中" : "サーバーに接続しています");
+  byId("standby-warning").hidden = !state.micLost;
+  // サーバーに再接続できた場合は、別のページなどでログインが完了している。
+  if (state.online && !previousOnline) loginRequired.hidden = true;
+  previousOnline = state.online;
+  setText(
+    byId("login-message"),
+    phase === "call"
+      ? "ログインの有効期限が切れました。通話は続いていますが、再読み込みすると終了します。"
+      : "ログインの有効期限が切れました。",
+  );
   notice.hidden = !state.notice;
   if (state.notice) setText(notice, noticeLabel(state.notice));
 
@@ -86,8 +100,10 @@ function renderCall(state: SessionState, call: NonNullable<SessionState["call"]>
     ending || call.screen.state === "sharing" || call.screen.reason === "requesting" || call.connected === null;
   muteButton.setAttribute("aria-pressed", String(state.muted));
   setText(muteButton, state.muted ? "ミュートを解除" : "マイクをミュート");
-  if (call.volume !== null && document.activeElement !== volume) volume.value = String(call.volume);
-  setText(volumeValue, call.volume === null ? "" : `${volume.value}%`);
+  if (!adjustingVolume) {
+    if (call.volume !== null) volume.value = String(call.volume);
+    setText(volumeValue, call.volume === null ? "" : `${call.volume}%`);
+  }
   for (const id of ["mute", "volume", "end"]) byId<HTMLButtonElement>(id).disabled = ending;
 }
 
@@ -111,8 +127,23 @@ byId("standby-form").addEventListener("submit", (event) => {
 byId("stop-standby").addEventListener("click", () => session.stopStandby());
 byId("end").addEventListener("click", () => session.endCall());
 muteButton.addEventListener("click", () => session.setMuted(!session.current.muted));
-volume.addEventListener("input", () => setText(volumeValue, `${volume.value}%`));
+volume.addEventListener("input", () => {
+  adjustingVolume = true;
+  clearTimeout(volumeTimer);
+  setText(volumeValue, `${volume.value}%`);
+});
 volume.addEventListener("change", () => session.setVolume(Number(volume.value)));
+// 元の値に戻して操作を終えた場合は、change が発生しないブラウザがある。
+for (const type of ["change", "pointerup", "pointercancel", "blur"]) {
+  volume.addEventListener(type, () => {
+    clearTimeout(volumeTimer);
+    // 矢印キーを続けて押した場合に、前の操作に対する応答で値が戻らないようにする。
+    volumeTimer = window.setTimeout(() => {
+      adjustingVolume = false;
+      render(session.current);
+    }, 500);
+  });
+}
 requestScreen.addEventListener("click", () => session.requestScreen());
 byId("confirm-continue").addEventListener("click", () => session.continueCall());
 byId("confirm-end").addEventListener("click", () => session.endCall());
@@ -123,4 +154,5 @@ window.addEventListener("beforeunload", (event) => {
   if (session.current.phase === "call") event.preventDefault();
 });
 
+setText(byId("standby-warning"), MIC_LOST_WARNING);
 initDevices({ onLoginRequired: showLoginRequired });

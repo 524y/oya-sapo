@@ -15,6 +15,13 @@
       <label>端末名 <input id="name" required /></label>
       <button>登録する</button>
     </form>
+    <fieldset id="missing">
+      <legend>不足している設定</legend>
+      <label><input type="checkbox" value="microphone" /> マイク</label>
+      <label><input type="checkbox" value="notifications" /> 通知</label>
+      <label><input type="checkbox" value="overlay" /> 重ねて表示</label>
+      <label><input type="checkbox" value="unused_app_restrictions" /> 使用していないアプリの制限</label>
+    </fieldset>
     <button id="open" disabled>アプリを開く</button>
     <button id="allow-screen" disabled>開始(画面共有を許可)</button>
     <button id="lock-screen" disabled>画面をロック</button>
