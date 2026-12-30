@@ -6,7 +6,7 @@ import app.oyasapo.call.SessionState
 import app.oyasapo.call.StopReason
 import app.oyasapo.call.protocol.ScreenReason
 
-/** 親の端末に表示する状態の説明。画面と通知で使用する。 */
+/** 親の端末に表示する状態の説明 */
 fun SessionState.text(resources: Resources): String {
     fun withName(id: Int, name: String?) = resources.getString(
         id,
@@ -42,3 +42,12 @@ fun SessionState.text(resources: Resources): String {
         )
     }
 }
+
+/** 通話中の通知に、相手の名前とともに表示する短い説明。折りたたまれた通知でも省略されない長さにする。 */
+fun SessionState.InCall.shortText(resources: Resources): String = resources.getString(
+    when (connected) {
+        null -> R.string.status_connecting
+        true -> if (screenOffReason == null) R.string.notification_sharing else R.string.notification_not_sharing
+        false -> R.string.notification_reconnecting
+    },
+)

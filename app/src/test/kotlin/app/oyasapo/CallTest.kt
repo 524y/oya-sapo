@@ -2,13 +2,18 @@ package app.oyasapo
 
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
+import android.graphics.Color
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.Looper
-import android.view.WindowManager
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import androidx.test.core.app.ApplicationProvider
 import app.oyasapo.call.RtcConnection
 import app.oyasapo.call.SessionState
@@ -38,29 +43,31 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import org.robolectric.shadow.api.Shadow
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNotificationManager
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSettings
-import org.robolectric.shadows.ShadowWindowManagerImpl
 import java.io.IOException
 import java.time.Duration
 
-/** サーバーと WebRTC を置き換え、通話の開始から終了までの、サービス、画面の取得、重ね表示、自動ロックの防止を確認する。 */
+/** サーバーと WebRTC を置き換え、通話の開始から終了までの、サービス、通知、画面の取得、自動ロックの防止を確認する。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    application = CallTestApplication::class, sdk = [29, 36],
-    shadows = [FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class],
+    application = CallTestApplication::class, sdk = [29, 36], qualifiers = "ja",
+    shadows = [
+        FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class,
+        FakeNotificationManager::class,
+    ],
 )
 class CallTest {
     private val app = ApplicationProvider.getApplicationContext<CallTestApplication>()
     private val controller get() = app.controller
     private val socket get() = app.sockets.last()
     private val rtc get() = app.rtc
-    private val windows = Shadow.extract<ShadowWindowManagerImpl>(app.getSystemService(WindowManager::class.java))
-    private val overlays get() = windows.views.count {
-        (it.layoutParams as WindowManager.LayoutParams).type == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-    }
+    private val notifications = app.getSystemService(NotificationManager::class.java)
+    private val notification get() = notifications.activeNotifications.single().notification
     private val screenLock get() = ShadowPowerManager.getLatestWakeLock()
     private lateinit var service: ServiceController<CallService>
 
@@ -111,10 +118,10 @@ class CallTest {
         idle()
     }
 
-    private fun assertRunning() {
+    private fun assertRunning(text: String = "画面が見えています") {
         assertTrue(rtc.capturing)
         assertFalse(rtc.closed)
-        assertEquals(1, overlays)
+        assertCallNotification(text)
         assertTrue(screenLock.isHeld)
         assertFalse(shadowOf(service.get()).isStoppedBySelf)
     }
@@ -126,8 +133,19 @@ class CallTest {
         assertTrue(rtc.closed)
         assertFalse(screenLock.isHeld)
         assertTrue(shadowOf(service.get()).isStoppedBySelf)
-        service.destroy()
-        assertEquals(0, overlays)
+    }
+
+    private fun assertCallNotification(text: String) {
+        assertEquals("太郎さん", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(text, notification.extras.getString(Notification.EXTRA_TEXT))
+        val end = notification.actions.single().title
+        assertEquals("通話終了", end.toString())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertEquals(Notification.CallStyle::class.java.name, notification.extras.getString(Notification.EXTRA_TEMPLATE))
+        } else {
+            val color = (end as Spanned).getSpans(0, end.length, ForegroundColorSpan::class.java).single()
+            assertEquals("背景色の上で読める色にする", Color.WHITE, color.foregroundColor)
+        }
     }
 
     @Test
@@ -147,7 +165,7 @@ class CallTest {
         socket.fail()
         changeIce(RtcConnection.State.DISCONNECTED)
         idle(59)
-        assertRunning()
+        assertRunning("つなぎ直しています")
         idle(1)
         assertStopped()
     }
@@ -160,7 +178,7 @@ class CallTest {
         deliver(CallEnded("c-1", EndReason.CONNECTION_LOST))
         assertFalse(rtc.capturing)
         assertTrue(rtc.closed)
-        assertEquals(0, overlays)
+        assertEquals("発信中は、終了ボタンを表示しない", null, notification.actions)
         assertEquals(AudioManager.MODE_NORMAL, app.getSystemService(AudioManager::class.java).mode)
         assertFalse(shadowOf(service.get()).isStoppedBySelf)
         idle(29)
@@ -174,11 +192,53 @@ class CallTest {
     fun keepsServiceForNextCall() {
         startCall()
         socket.deliver(CallEnded("c-1", EndReason.ENDED_BY_VIEWER))
+        socket.deliver(ViewerPresence(standby = true, displayName = "花子", busy = false))
         shadowOf(Looper.getMainLooper()).runOneTask()
         assertFalse(controller.state.value.isCallActive)
-        deliver(ViewerPresence(standby = true, displayName = "花子", busy = false))
+        idle()
         assertTrue(controller.state.value.isCallActive)
         assertFalse(shadowOf(service.get()).isStoppedBySelf)
+    }
+
+    @Test
+    fun showsWhetherScreenIsVisibleInNotification() {
+        startCall()
+        assertCallNotification("画面は見えていません")
+        val startedAt = notification.`when`
+        idle(5)
+        shareScreen()
+        assertCallNotification("画面が見えています")
+        changeIce(RtcConnection.State.DISCONNECTED)
+        assertCallNotification("つなぎ直しています")
+        assertEquals("経過時間を継続して表示する", startedAt, notification.`when`)
+        assertEquals(
+            "音と割り込む表示を出さない",
+            NotificationManager.IMPORTANCE_LOW, notifications.getNotificationChannel(notification.channelId).importance,
+        )
+    }
+
+    @Test
+    fun endsCallFromNotification() {
+        startCall()
+        shareScreen()
+        service.withIntent(shadowOf(notification.actions.single().actionIntent).savedIntent).startCommand(0, 3)
+        idle()
+        assertFalse(controller.state.value.isCallActive)
+        assertFalse(rtc.capturing)
+        assertTrue(rtc.closed)
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+    }
+
+    /** 電池の設定などで OS がフォアグラウンドサービスを解除した後も、通話を継続し、終了時にサービスを停止する。 */
+    @Test
+    fun continuesCallWhenNotificationIsRejected() {
+        startCall()
+        shareScreen()
+        (shadowOf(notifications) as FakeNotificationManager).rejectsCallStyle = true
+        changeIce(RtcConnection.State.DISCONNECTED)
+        assertRunning("画面が見えています")
+        deliver(CallEnded("c-1", EndReason.MAX_DURATION))
+        assertStopped()
     }
 
     @Test
@@ -211,6 +271,18 @@ class CallTest {
         idle()
         assertEquals("最初の offer の交換が完了してから、ICE restart を行う", listOf(false), rtc.offers)
         assertTrue(screenLock.isHeld)
+    }
+}
+
+/** Android 12 以降の OS と同じように、フォアグラウンドサービスの通知ではない通話用の通知を拒否する。 */
+@Implements(NotificationManager::class)
+class FakeNotificationManager : ShadowNotificationManager() {
+    var rejectsCallStyle = false
+
+    @Implementation
+    override fun notify(tag: String?, id: Int, notification: Notification) {
+        if (rejectsCallStyle && notification.actions != null) throw IllegalArgumentException()
+        super.notify(tag, id, notification)
     }
 }
 

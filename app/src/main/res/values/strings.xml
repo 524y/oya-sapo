@@ -35,9 +35,9 @@
     <string name="setup_microphone">マイク</string>
     <string name="setup_microphone_description">声を届けるために使います。次の画面で「アプリの使用時のみ」を選んでください。</string>
     <string name="setup_notifications">通知</string>
-    <string name="setup_notifications_description">通話中であることと「終了」ボタンを、通知に表示します。</string>
+    <string name="setup_notifications_description">通話中であることと、通話を終了するボタンを、通知に表示します。</string>
     <string name="setup_overlay">他のアプリの上に重ねて表示</string>
-    <string name="setup_overlay_description">通話中、画面の端に「終了」ボタンを表示します。次の画面で「oya-sapo」を選び、「他のアプリの上に重ねて表示できるようにする」をオンにしてから、この画面に戻ってください。</string>
+    <string name="setup_overlay_description">ほかのアプリの使用中に、画面を見せるための確認画面を表示します。次の画面で「oya-sapo」を選び、「他のアプリの上に重ねて表示できるようにする」をオンにしてから、この画面に戻ってください。</string>
     <string name="setup_overlay_restricted">オンにできない場合は、先に「アプリ情報を開く」を押し、右上の︙から「制限付き設定を許可」を選んでください。︙に表示されない場合は、一度「設定画面を開く」からオンにする操作をすると表示されます。</string>
     <string name="setup_unused_app">使用していないときの制限の解除</string>
     <!-- スイッチの名前と位置は、Android のバージョンによって異なる。 -->
@@ -68,6 +68,9 @@
 
     <!-- 通話中の通知 -->
     <string name="notification_channel">通話中の表示</string>
+    <string name="notification_sharing">画面が見えています</string>
+    <string name="notification_not_sharing">画面は見えていません</string>
+    <string name="notification_reconnecting">つなぎ直しています</string>
 
     <!-- 画面共有の確認画面を直接表示できない場合の通知 -->
     <string name="notification_channel_screen">画面を見せるときの確認</string>

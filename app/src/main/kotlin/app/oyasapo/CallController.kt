@@ -38,14 +38,14 @@ class CallController(
     private val rtcFactory by lazy(createRtcFactory)
     private val setup = DeviceSetup(context)
     val screenCapture = AndroidScreenCapture(
-        context, appVisible = { visible.value }, startCapturer = { rtcFactory.captureScreen(it) },
+        context, appVisible = { visible }, startCapturer = { rtcFactory.captureScreen(it) },
     )
 
     /**
      * 通話中に、画面が自動で消えてロックされることを防ぐ。
      *
      * 非推奨の API だが、代わりに推奨されている FLAG_KEEP_SCREEN_ON は、アプリのウィンドウが見えている間だけ機能する。
-     * 設定アプリの表示中は、OS が「終了」ボタンのウィンドウを非表示にするため、使用できない。
+     * 通話中はアプリが背面にあり、表示中のウィンドウがないため、使用できない。
      */
     @Suppress("DEPRECATION")
     private val screenLock = context.getSystemService(PowerManager::class.java).newWakeLock(
@@ -55,9 +55,11 @@ class CallController(
 
     private var session: CallSession? = null
 
+    /** アプリの画面が表示されている場合は true。 */
+    private var visible = false
+
     private val mutableDeviceName = MutableStateFlow<String?>(null)
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Closed)
-    private val mutableVisible = MutableStateFlow(false)
     private val mutableMissing = MutableStateFlow<Set<MissingItem>>(emptySet())
     private val mutableSetupCompleted = MutableStateFlow(setup.completed)
     private val mutableScreenShared = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -65,9 +67,6 @@ class CallController(
     /** 登録済みの端末名。登録していない場合は null。 */
     val deviceName: StateFlow<String?> = mutableDeviceName.asStateFlow()
     val state: StateFlow<SessionState> = mutableState.asStateFlow()
-
-    /** アプリの画面が表示されている場合は true。 */
-    val visible: StateFlow<Boolean> = mutableVisible.asStateFlow()
     val missing: StateFlow<Set<MissingItem>> = mutableMissing.asStateFlow()
 
     /** 初期設定の案内が完了している場合は true。 */
@@ -85,7 +84,7 @@ class CallController(
 
     /** アプリの画面が表示されたとき、または非表示になったときに呼び出す。 */
     fun setVisible(visible: Boolean) {
-        mutableVisible.value = visible
+        this.visible = visible
         if (visible) refreshMissing()
         session?.setVisible(visible)
         if (visible && state.value.isCallActive) {
@@ -145,7 +144,7 @@ class CallController(
         session = next
         mutableDeviceName.value = registration.deviceName
         next.setMissing(missing.value)
-        if (visible.value) next.setVisible(true)
+        if (visible) next.setVisible(true)
     }
 
     private fun handleState(state: SessionState) {

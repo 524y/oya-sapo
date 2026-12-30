@@ -8,18 +8,19 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import app.oyasapo.call.SessionState
+import app.oyasapo.ui.shortText
 import app.oyasapo.ui.text
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /** 通話の開始から終了まで、アプリが背面にある間もマイクと画面の取得を継続するためのフォアグラウンドサービス。 */
@@ -27,7 +28,9 @@ class CallService : Service() {
     private val scope = MainScope()
     private var updates: Job? = null
     private val controller get() = (application as OyaSapoApplication).controller
-    private val overlay by lazy { CallOverlay(this) { controller.end() } }
+
+    /** 通話の開始時刻。通知を更新しても経過時間を継続して表示するため、通話の終了まで保持する。 */
+    private var callStartedAt: Long? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_END) {
@@ -40,15 +43,8 @@ class CallService : Service() {
             return START_NOT_STICKY
         }
         updates = updates ?: scope.launch {
-            combine(controller.state, controller.visible, ::Pair).collect { (state, visible) ->
-                if (state.isCallActive) {
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
-                    overlay.update((state as? SessionState.InCall)?.peerName.takeUnless { visible })
-                } else if (!controller.state.value.isCallActive) {
-                    // 通話の終了を処理する前に、次の通話が始まる場合がある。
-                    stopSelf()
-                }
-            }
+            // 通話の終了を処理する前に次の通話が始まった場合は、次の通話の状態だけを受け取る。
+            controller.state.collect { if (it.isCallActive) updateNotification(it) else stopSelf() }
         }
         // 通話の情報はプロセスとともに失われるため、OS による再起動は行わない。
         return START_NOT_STICKY
@@ -78,14 +74,15 @@ class CallService : Service() {
         false
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        overlay.refresh()
+    private fun updateNotification(state: SessionState) = try {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
+    } catch (error: IllegalArgumentException) {
+        // 端末の電池の設定などで OS がフォアグラウンドサービスを解除した場合は、通話用の通知を表示できない。
+        Log.w(TAG, "通話中の通知を更新できませんでした: ${error.javaClass.simpleName}")
     }
 
     override fun onDestroy() {
         scope.cancel()
-        overlay.update(null)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -108,8 +105,26 @@ class CallService : Service() {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .apply { if (state is SessionState.InCall) addAction(0, getString(R.string.end_call), end) }
+            .apply { if (state is SessionState.InCall) setCall(state, end) else callStartedAt = null }
             .build()
+    }
+
+    /** 相手の名前、画面が見えているかどうか、終了ボタンを表示する、通話用の通知にする。終了ボタンの名前は OS が決める。 */
+    private fun NotificationCompat.Builder.setCall(state: SessionState.InCall, end: PendingIntent) {
+        val name = getString(R.string.viewer_name, state.peerName)
+        val style = NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName(name).build(), end)
+        // Android 11 以前では、終了ボタンの文字が既定で赤になり、背景色の上では読みにくい。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) style.setDeclineButtonColorHint(Color.WHITE)
+        setStyle(style)
+        setContentTitle(name)
+        val text = state.shortText(resources)
+        setContentText(text)
+        // Android 11 以前の互換表示は、setContentText の値を使用しない。
+        extras.putCharSequence(NotificationCompat.EXTRA_TEXT, text)
+        // Android 11 では、背景色を指定した場合だけ、通知の一覧の先頭の区分に表示される。
+        setColorized(true)
+        setWhen(callStartedAt ?: System.currentTimeMillis().also { callStartedAt = it })
+        setUsesChronometer(true)
     }
 
     companion object {

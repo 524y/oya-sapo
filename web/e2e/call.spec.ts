@@ -288,11 +288,11 @@ test("相手の端末で不足している設定を、通話中の画面と端�
   await parent.getByRole("button", { name: "アプリを開く" }).click();
   await expectInCall(viewer, parent);
   const warnings = viewer.locator("#warnings li");
-  await expect(warnings).toHaveText([/「終了」ボタンが相手の画面に常時表示されません.*許可してください/]);
+  await expect(warnings).toHaveText([/確認画面を自動で表示できません.*許可してください/]);
 
   // 通話中に設定を変更すると、表示に反映する。子の WebSocket の切断中の変更も、復帰後に反映する。
   await parent.getByLabel("マイク").check();
-  await expect(warnings).toHaveText([/相手の声が聞こえません/, /常時表示されません/]);
+  await expect(warnings).toHaveText([/相手の声が聞こえません/, /確認画面を自動で表示できません/]);
   await signaling.disconnect();
   await expect(viewer.getByText("サーバーとの接続が切れました")).toBeVisible();
   await parent.getByLabel("マイク").uncheck();

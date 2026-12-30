@@ -3,9 +3,4 @@
     <color name="brand">#1F5F5B</color>
     <!-- 起動直後の背景。ui/Theme.kt の background と同じ値にする。 -->
     <color name="background">#F4F6F5</color>
-    <!-- 通話中、ほかのアプリの上に表示する「終了」ボタン -->
-    <color name="overlay_background">#CC1B2523</color>
-    <color name="overlay_text">#FFFFFF</color>
-    <color name="overlay_ripple">#66FFFFFF</color>
-    <color name="end_call">#B3261E</color>
 </resources>
