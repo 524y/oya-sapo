@@ -74,8 +74,9 @@ test("共有しているほかの人の共有を解除すると、その人の�
   await expect(second.page.getByText("端末の登録が解除されたため、終了しました。")).toBeVisible();
   await expect(second.page.getByText("登録済みの端末はありません")).toBeVisible();
   await expect(viewer.locator("#devices")).not.toContainText("共有している人");
-  // 解除を操作した人は、引き続き接続できる。
-  await startStandby(viewer);
+  // 解除を操作した人は、引き続き接続できる。親のアプリが開いたままのため、「待機中」の表示を待たずに通話が始まる。
+  await viewer.getByLabel("相手の端末に表示する名前").fill("太郎");
+  await viewer.getByRole("button", { name: "待機する" }).click();
   await expectInCall(viewer, parent);
   expect(errors).toEqual([]);
   await second.close();
