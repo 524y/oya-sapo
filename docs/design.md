@@ -56,7 +56,7 @@ flowchart LR
 
 | 構成要素 | 採用技術 | 役割 |
 |---|---|---|
-| 親アプリ | Kotlin、Jetpack Compose、`io.getstream:stream-webrtc-android` | 音声の送受信、画面の取得と送信 |
+| 親アプリ | Kotlin、Jetpack Compose、`io.github.webrtc-sdk:android`(WebRTC M150) | 音声の送受信、画面の取得と送信 |
 | 閲覧ページ | TypeScript、Vite | 待機の開始、画面の表示、音声の送受信、端末の管理、親アプリをダウンロードする URL の QR コードの表示 |
 | サーバー | Cloudflare Workers、Durable Objects(SQLite) | 認証、接続情報の交換、TURN 認証情報の発行 |
 | 中継 | Cloudflare Realtime TURN | 端末間で直接通信できない場合の中継 |
@@ -451,7 +451,7 @@ Android 15 以降では、`SYSTEM_ALERT_WINDOW` の権限を理由にサービ�
 
 ライブラリ付属の `ScreenCapturerAndroid` は使用せず、画面を取得するクラス(`ScreenCapturer`)を自作する。取得したフレームは、WebRTC の `CapturerObserver` に直接渡す。
 
-- **理由**: 版 1.3.10 の `changeCaptureFormat()` は、`VirtualDisplay` を破棄して `createVirtualDisplay()` を再度呼び出す(クラスファイルで確認済み)。Android 14 以降では、同じ `MediaProjection` に対する2回目の呼び出しが `SecurityException` になる。このため、画面の回転に対応できない。
+- **理由**: 自作した時点のライブラリ(WebRTC M125)の `changeCaptureFormat()` は、`VirtualDisplay` を破棄して `createVirtualDisplay()` を再度呼び出す。Android 14 以降では、同じ `MediaProjection` に対する2回目の呼び出しが `SecurityException` になるため、画面の回転に対応できなかった。現在のライブラリ(M150)は、Android 12 以降では `VirtualDisplay` を再利用する(どちらもクラスファイルで確認済み)。フレームの間引きと再送も自作のクラスで行うため、継続して使用する。
 - **対応**: 回転時は `VirtualDisplay.resize()` と `setSurface()` を使用し、`VirtualDisplay` を再利用する。
   - Android 11 以前では、`resize()` の後の映像が変更前の幅で切り抜かれ、画面の一部が黒くなる(Android 11 のエミュレーターで確認済み)。このため、`VirtualDisplay` を作り直す。Android 13 以前では、同じ `MediaProjection` から2回以上作成できる。
 - **フレームレート**: 取得したフレームを間引いて最大 15fps にする。画面が静止している間は、最後のフレームを1秒ごとに再送する(第4章を参照)。
@@ -493,7 +493,7 @@ Android 11 のエミュレーターで、自動ロックの時間を15秒に設�
 ### 音声
 
 - スピーカーを既定の出力とする。親が画面を見ながら話すためである。
-- WebRTC のエコー除去とノイズ抑制を使用する。
+- WebRTC のエコー除去とノイズ抑制を使用する。端末がハードウェアのエコー除去に対応する場合はその処理を、対応しない場合は WebRTC のソフトウェアの処理(AEC3)を使用する。
 - 通話の開始時に、通話音量が小さい場合は最大値の70%まで上げ、終了時に元の値へ戻す。通話中は子がブラウザから変更できる。
 - 次の場合は、スピーカーの通話音量を元の値に戻さない。
   - 電話の通話中に、アプリの通話が終了した場合。電話の出力先と音量を変更しないためである。
@@ -578,6 +578,8 @@ Android 11 のエミュレーターで、自動ロックの時間を15秒に設�
 | 子のアカウントの乗っ取り | 親がアプリを開かない限り接続できない。Access のログインに使うアカウントで2要素認証を有効にする |
 | ログからの情報漏えい | トークン、ペアリングコード、共有コード、子のメールアドレス、SDP、ICE candidate をログに出力しない |
 | 公開リポジトリからの情報漏えい | 秘密情報は、Worker の secret と GitHub Actions の Secrets にだけ保存する。署名鍵、`.env`、`.dev.vars`、試験の結果は `.gitignore` で除外する。資料、テスト、コミットに、実在のメールアドレスと端末の識別番号を記載しない |
+| ビルド中のプログラムによる、署名鍵の取得 | Gradle のプラグインと依存ライブラリのプログラムを実行するジョブには、署名鍵を渡さない。署名は、`apksigner` だけを実行する別のジョブで行う。改ざんされた依存ライブラリが APK に含まれることは防げない |
+| WebRTC の既知の脆弱性 | WebRTC の更新が継続しているライブラリを使用する。通話の相手は、端末を使用できる子に限る |
 | 第三者の pull request による、秘密情報の取得とデプロイ | GitHub Actions のワークフローは、所有者による手動の実行と `main` に限定する。Workers Builds の Preview builds は無効にする([setup.md](setup.md) の手順2) |
 
 端末の共有では、共有している人のメールアドレスが互いの閲覧ページに表示される。

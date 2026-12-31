@@ -23,8 +23,7 @@ import kotlin.math.roundToInt
 /**
  * 端末の画面を WebRTC の映像に変換する。作成すると開始し、[close] で停止する。メインスレッドで使用する。
  *
- * ライブラリ付属の ScreenCapturerAndroid は、画面の回転時に VirtualDisplay を作り直す。Android 14 以降では、
- * 同じ MediaProjection から2回作成できないため、使用しない。
+ * 画面の回転の検知と、フレームの間引きと再送を行うため、ライブラリ付属の ScreenCapturerAndroid は使用しない。
  */
 class ScreenCapturer(
     context: Context,
