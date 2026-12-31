@@ -1,6 +1,6 @@
 import {
-  HttpError, issuePairingCode, issueShareCode, listDevices, LoginRequiredError, redeemShareCode, renameDevice,
-  revokeDevice, type Device, type IssuedCode,
+  HttpError, issuePairingCode, issueShareCode, listDevices, LoginRequiredError, redeemShareCode, removeViewer,
+  renameDevice, revokeDevice, type Device, type IssuedCode,
 } from "./api.ts";
 import { button, byId, setText } from "./dom.ts";
 import { missingWarnings } from "./labels.ts";
@@ -28,6 +28,11 @@ const redeem = {
   dialog: byId<HTMLDialogElement>("redeem-dialog"),
   input: byId<HTMLInputElement>("redeem-code"),
   error: byId("redeem-error"),
+};
+const unshare = {
+  dialog: byId<HTMLDialogElement>("unshare-dialog"),
+  email: byId("unshare-email"),
+  name: byId("unshare-name"),
 };
 const revoke = {
   dialog: byId<HTMLDialogElement>("revoke-dialog"),
@@ -78,12 +83,6 @@ function render(): void {
         : "まだ接続していません";
       info.append(name, seen);
       item.append(info);
-      if (device.sharedWith.length > 0) {
-        const shared = document.createElement("p");
-        shared.className = "hint";
-        shared.textContent = `共有している人: ${device.sharedWith.join("、")}`;
-        info.append(shared);
-      }
       const warnings = missingWarnings(device.missing ?? []);
       if (warnings.length > 0) {
         const heading = document.createElement("p");
@@ -123,12 +122,30 @@ function render(): void {
       revokeButton.setAttribute("aria-label", `${device.name}の登録を解除`);
       actions.append(shareButton, renameButton, revokeButton);
       info.after(standbyButton);
-      item.append(actions);
+      item.append(actions, ...device.sharedWith.map((email) => sharedPerson(device, email)));
       return item;
     }),
   );
   setText(status, "登録済みの端末はありません。「端末を追加」を押して相手の端末を登録するか、「共有コードを入力」を押して共有された端末を追加してください。");
   status.hidden = devices.length > 0;
+}
+
+/** 端末を共有している人と、共有を解除するボタンを表示する行 */
+function sharedPerson(device: Device, email: string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "shared";
+  const label = document.createElement("p");
+  label.className = "hint";
+  label.textContent = `共有している人: ${email}`;
+  const unshareButton = button("共有を解除", () => {
+    target = device;
+    setText(unshare.email, email);
+    setText(unshare.name, device.name);
+    unshare.dialog.showModal();
+  });
+  unshareButton.setAttribute("aria-label", `${device.name}と${email}の共有を解除`);
+  row.append(label, unshareButton);
+  return row;
 }
 
 /** startingId には、マイクを準備している端末の ID を指定する。 */
@@ -275,6 +292,16 @@ export function initDevices(next: Handlers): void {
       await refreshDevices();
     } catch (error) {
       showError(error, "端末名を変更できませんでした。もう一度操作してください。");
+    }
+  });
+  byId("unshare-confirm").addEventListener("click", async () => {
+    unshare.dialog.close();
+    if (!target) return;
+    try {
+      await removeViewer(target.id, unshare.email.textContent);
+      await refreshDevices();
+    } catch (error) {
+      showError(error, "共有を解除できませんでした。ページを再読み込みして、もう一度操作してください。");
     }
   });
   byId("revoke-confirm").addEventListener("click", async () => {

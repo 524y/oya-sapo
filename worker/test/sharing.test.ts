@@ -10,6 +10,10 @@ const list = async (email = TARO) =>
     .json<{ devices: { id: string; name: string; sharedWith: string[] }[] }>()).devices;
 const remove = (deviceId: string, email = TARO) =>
   viewerRequest(`/api/viewer/devices/${deviceId}`, { method: "DELETE", email });
+const removeOther = (deviceId: string, target: unknown, email = TARO, origin = ORIGIN) =>
+  viewerRequest(`/api/viewer/devices/${deviceId}/viewers/remove`, {
+    method: "POST", body: { email: target }, email, origin,
+  });
 const standby = (displayName: string) => ({ type: "viewer.standby", active: true, displayName }) as const;
 
 describe("端末を使用できる子の限定", () => {
@@ -29,12 +33,13 @@ describe("端末を使用できる子の限定", () => {
         await viewerRequest(path, { method: "PATCH", body: { name: "変更" }, email: HANAKO }),
         await viewerRequest(path, { method: "DELETE", email: HANAKO }),
         await viewerRequest(`${path}/share-codes`, { method: "POST", email: HANAKO }),
+        await removeOther(id, TARO, HANAKO),
         await requestViewerSocket(HANAKO, id),
       ];
       return Promise.all(responses.map(async (response) => [response.status, await response.text()]));
     });
     const [existing, unknown] = await Promise.all(attempts);
-    expect(existing).toEqual(Array(4).fill([404, '{"error":"not_found"}']));
+    expect(existing).toEqual(Array(5).fill([404, '{"error":"not_found"}']));
     expect(existing).toEqual(unknown);
     expect(await list()).toMatchObject([{ id: deviceId, name: "母のスマホ" }]);
     expect(device.closeCode).toBeNull();
@@ -238,6 +243,49 @@ describe("登録の解除", () => {
     expect(remaining).toEqual([]);
   });
 
+  it("共有しているほかの子の、待機と通話を終了し、使用できないようにする", async () => {
+    const { deviceId, token } = await pairDevice();
+    await shareDevice();
+    const [taro, hanako] = [await connectViewer(), await connectViewer(HANAKO)];
+    taro.send(standby("太郎"));
+    await settle();
+    hanako.send(standby("花子"));
+    await settle();
+    const device = await connectDevice(token);
+    await device.next("viewer.presence");
+    device.send({ type: "call.start" });
+    const { callId } = await hanako.next("call.started");
+    const code = await issueShareCode(HANAKO);
+
+    expect((await removeOther(deviceId, HANAKO)).status).toBe(200);
+    expect(await hanako.next("call.ended")).toMatchObject({ callId, reason: "device_revoked" });
+    expect(await device.next("call.ended")).toMatchObject({ callId, reason: "device_revoked" });
+    await vi.waitFor(() => expect(hanako.closeCode).toBe(4403));
+    expect((await requestViewerSocket(HANAKO)).status).toBe(404);
+    expect(await list(HANAKO)).toEqual([]);
+    expect(await list()).toMatchObject([{ id: deviceId, sharedWith: [] }]);
+    // 解除する前に発行したコードも使用できない。
+    expect((await redeemShareCode(code)).status).toBe(400);
+
+    // 解除を操作した子と、端末の接続は維持する。
+    expect([taro.closeCode, device.closeCode]).toEqual([null, null]);
+    device.send({ type: "call.start" });
+    await taro.next("call.started");
+    // もう一度共有できる。
+    await shareDevice();
+    expect(await list(HANAKO)).toMatchObject([{ id: deviceId }]);
+  });
+
+  it("ほかの子の解除では、端末を共有していない子の指定と、形式の誤り、別サイトからの要求を拒否する", async () => {
+    const { deviceId } = await pairDevice();
+    await shareDevice();
+    expect((await removeOther(deviceId, "jiro@example.com")).status).toBe(404);
+    expect((await removeOther(deviceId, undefined)).status).toBe(400);
+    expect((await removeOther(deviceId, HANAKO, TARO, "https://evil.example.com")).status).toBe(403);
+    expect((await viewerRequest(`/api/viewer/devices/${deviceId}/viewers/remove`)).status).toBe(405);
+    expect(await list()).toMatchObject([{ id: deviceId, sharedWith: [HANAKO] }]);
+  });
+
   it("解除と接続が同時に行われ、解除した子の接続が残った場合も、通話を開始しない", async () => {
     const { deviceId, token } = await pairDevice();
     await shareDevice();
@@ -246,7 +294,7 @@ describe("登録の解除", () => {
     await settle();
     const device = await connectDevice(token);
     // Worker が CallRoom に解除を通知する前の状態
-    await registry().removeDevice(HANAKO, deviceId);
+    await registry().removeViewer(HANAKO, deviceId, HANAKO);
     device.send({ type: "call.start" });
     expect(await device.next("call.ended")).toMatchObject({ reason: "device_revoked" });
     await vi.waitFor(() => expect(viewer.closeCode).toBe(4403));

@@ -295,10 +295,21 @@ APK の作成は、毎回次の手順で行います。
 
 - コードは10分以内に1回だけ使用できます。
 - 追加した人は、端末名の変更、ほかの人との共有を含め、すべての操作を行えます。共有している人のメールアドレスは、互いの閲覧ページに表示されます。
-- 「登録を解除」は、操作した人だけに適用されます。最後の人が解除すると、端末の登録も削除されます。もう一度使用するには、親の端末で「サポートする人を追加」を押し、新しいコードを入力してください。
+- 「登録を解除」は、操作した人だけに適用されます。ほかの人が使用できないようにする場合は、次の「使用をやめる人を締め出す」を参照してください。最後の人が解除すると、端末の登録も削除されます。もう一度使用するには、親の端末で「サポートする人を追加」を押し、新しいコードを入力してください。
 - 端末を紛失した場合は、全員が「登録を解除」を押してください。
-- Access のポリシーからメールアドレスを削除しても、端末の一覧の登録は残ります。使用をやめる人は、先に「登録を解除」を押してください。
 - アプリ 0.1.2 以前では、設定の「登録し直す」でコードを入力すると、別の端末として登録されます。先に、アプリを更新してください。
+
+### 使用をやめる人を締め出す
+
+使用をやめる人がいる場合と、アカウントを乗っ取られた可能性がある場合の手順です。本人の操作は必要ありません。Access のポリシーからメールアドレスを削除するだけでは、発行済みのログインが有効期限(最長1か月)まで使用できます。
+
+1. 閲覧ページの「登録済みの端末」で、対象の人の「共有を解除」を押す。その人の待機と通話は、すぐに終了する。複数の端末を共有している場合は、端末ごとに行う。対象が自分のアカウントの場合は、「登録を解除」を押す。
+2. **Zero Trust** > **Access controls** > **Applications** で、手順4で作成した application のポリシーから、対象の人のメールアドレスを削除する。
+3. **Zero Trust** > **Team & Resources** > **Users** で対象の人を選択し、**Action** > **Revoke** を選択する。発行済みのログインが取り消される。
+
+手順2より先に手順3を行うと、対象の人がもう一度ログインできます。自分のアカウントが乗っ取られた場合は、先に、ログインに使用するアカウントのパスワードを変更し、手順2を省略して手順3を行ってください。その後、親の端末で「サポートする人を追加」を押し、新しいコードを入力します。
+
+対象の人が、先にほかの人の共有を解除した場合は、手順2と3を行った後に、親の端末の「サポートする人を追加」で登録し直し、対象の人の「共有を解除」を押してください。
 
 ## 参照した資料
 
@@ -307,7 +318,7 @@ APK の作成は、毎回次の手順で行います。
 - [Zero Trust の開始](https://developers.cloudflare.com/cloudflare-one/setup/)、[Cloudflare でのログイン](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/cloudflare/)、[One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
 - [self-hosted application と Public path override](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
 - [Worker での Access と WebSocket の制限](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
-- [セッションの有効期間](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
+- [セッションの有効期間と取り消し](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/)
 - [Worker の secret](https://developers.cloudflare.com/workers/configuration/secrets/)
 - [Google: 限定配布アカウント](https://developer.android.com/developer-verification/guides/limited-distribution)、[端末の追加(公式ヘルプ。本文は未確認)](https://support.google.com/android-developer-console/answer/17131204)
 - [Google: Android Developer Console とパッケージ名の登録](https://developer.android.com/developer-verification/guides/android-developer-console)

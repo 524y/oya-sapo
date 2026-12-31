@@ -46,4 +46,7 @@ export const issueShareCode = (id: string) => call<IssuedCode>(`/api/viewer/devi
 export const redeemShareCode = (code: string) =>
   call<{ id: string; name: string }>("/api/viewer/devices", "POST", { code });
 export const renameDevice = (id: string, name: string) => call(`/api/viewer/devices/${id}`, "PATCH", { name });
+/** 端末を共有しているほかの人が、端末を使用できないようにする。 */
+export const removeViewer = (id: string, email: string) =>
+  call(`/api/viewer/devices/${id}/viewers/remove`, "POST", { email });
 export const revokeDevice = (id: string) => call(`/api/viewer/devices/${id}`, "DELETE");

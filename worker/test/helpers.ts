@@ -193,14 +193,20 @@ export async function settle(): Promise<void> {
   }
 }
 
-export async function requestViewerSocket(email = TARO, deviceId = mainDevice): Promise<Response> {
+/** loginDuration には、ログインの有効期間(ミリ秒)を指定する。 */
+export async function requestViewerSocket(
+  email = TARO, deviceId = mainDevice, { loginDuration = 24 * 60 * 60_000 } = {},
+): Promise<Response> {
+  const jwt = await signJwt({ email }, { expiresAt: Math.floor((Date.now() + loginDuration) / 1000) });
   return request(`/api/viewer/ws?device=${deviceId}`, {
-    headers: { Upgrade: "websocket", Origin: ORIGIN, "Cf-Access-Jwt-Assertion": await signJwt({ email }) },
+    headers: { Upgrade: "websocket", Origin: ORIGIN, "Cf-Access-Jwt-Assertion": jwt },
   });
 }
 
-export async function connectViewer(email = TARO, deviceId = mainDevice): Promise<TestSocket> {
-  const response = await requestViewerSocket(email, deviceId);
+export async function connectViewer(
+  email = TARO, deviceId = mainDevice, options?: { loginDuration?: number },
+): Promise<TestSocket> {
+  const response = await requestViewerSocket(email, deviceId, options);
   expect(response.status).toBe(101);
   return new TestSocket(response.webSocket!);
 }
@@ -226,9 +232,11 @@ export interface ActiveCall {
 }
 
 /** 端末の登録から通話の開始までを行う。connected が true の場合は ICE 接続完了まで進める。 */
-export async function startCall({ connected = true } = {}): Promise<ActiveCall> {
+export async function startCall(
+  { connected = true, loginDuration }: { connected?: boolean; loginDuration?: number } = {},
+): Promise<ActiveCall> {
   const { deviceId, token } = await pairDevice();
-  const viewer = await connectViewer();
+  const viewer = await connectViewer(TARO, deviceId, { loginDuration });
   viewer.send({ type: "viewer.standby", active: true, displayName: "太郎" });
   await settle();
   const device = await connectDevice(token);

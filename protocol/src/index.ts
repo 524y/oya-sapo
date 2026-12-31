@@ -31,6 +31,11 @@ export const CLOSE_REPLACED = 4001;
  * 端末を使用できなくなった子と、使用できる子がいなくなった端末に送信する。
  */
 export const CLOSE_REVOKED = 4403;
+/**
+ * 子のログインの有効期限が切れた場合の終了コード。閲覧ページだけに送信する。
+ * 受信した側は再接続し、もう一度ログインを確認する。
+ */
+export const CLOSE_EXPIRED = 4401;
 
 /** メッセージの作成元。device は親アプリ、viewer は子の閲覧ページ。 */
 export type Author = "device" | "viewer" | "server";

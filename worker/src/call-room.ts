@@ -1,4 +1,5 @@
 import {
+  CLOSE_EXPIRED,
   CLOSE_REPLACED,
   CLOSE_REVOKED,
   encodeMessage,
@@ -39,6 +40,8 @@ const MISSING_KEY = "missing";
 
 /** Worker が認証した子のメールアドレスを渡すヘッダー */
 export const VIEWER_HEADER = "X-Oya-Sapo-Viewer";
+/** 子のログインの有効期限(Unix 時間、ミリ秒)を渡すヘッダー */
+export const VIEWER_EXPIRES_HEADER = "X-Oya-Sapo-Viewer-Expires";
 /** Worker が認証した親の端末の ID を渡すヘッダー */
 export const DEVICE_HEADER = "X-Oya-Sapo-Device";
 
@@ -51,6 +54,8 @@ interface DeviceSocket {
 interface ViewerSocket {
   role: "viewer";
   email: string;
+  /** ログインの有効期限。この項目がない以前の版の接続は、期限切れとして扱う。 */
+  expiresAt?: number;
   standbySince: number | null;
   callId: string | null;
   /**
@@ -149,18 +154,23 @@ export class CallRoom extends DurableObject<Env> {
       return new Response(null, { status: 426, headers: { Upgrade: "websocket" } });
     }
     const viewerEmail = request.headers.get(VIEWER_HEADER);
-    if (viewerEmail) return this.acceptViewer(viewerEmail);
+    if (viewerEmail) return this.acceptViewer(viewerEmail, Number(request.headers.get(VIEWER_EXPIRES_HEADER)));
     const deviceId = request.headers.get(DEVICE_HEADER);
     return deviceId ? this.acceptDevice(deviceId) : new Response(null, { status: 403 });
   }
 
-  private acceptViewer(email: string): Response {
-    return this.accept({ role: "viewer", email, standbySince: null, callId: null, connectedAt: Date.now() });
+  private async acceptViewer(email: string, expiresAt: number): Promise<Response> {
+    const response = this.accept({
+      role: "viewer", email, expiresAt, standbySince: null, callId: null, connectedAt: Date.now(),
+    });
+    await this.schedule();
+    return response;
   }
 
   private async acceptDevice(deviceId: string): Promise<Response> {
     // 回線の切り替えなどで残った古い接続を閉じる。通話への復帰は call.resume で行う。
     for (const [ws] of this.sockets("device")) this.close(ws, CLOSE_REPLACED, "replaced");
+    this.closeExpiredViewers();
     await this.updateSockets();
     const response = this.accept({ role: "device", deviceId, callId: null, connectedAt: Date.now() });
     this.notifyPresence();
@@ -176,6 +186,7 @@ export class CallRoom extends DurableObject<Env> {
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const info = ws.deserializeAttachment() as SocketInfo;
+    if (info.role === "viewer" && mustClose(info)) return this.close(ws, CLOSE_EXPIRED, "expired");
     const parsed = parseMessage(typeof data === "string" ? data : "", [info.role]);
     if (!parsed.ok) {
       this.send(ws, { type: "error", code: parsed.code });
@@ -221,6 +232,18 @@ export class CallRoom extends DurableObject<Env> {
     const info = ws.deserializeAttachment() as SocketInfo;
     await this.updateSockets(ws);
     if (info.role === "viewer" && info.standbySince !== null) this.notifyPresence(ws);
+  }
+
+  /**
+   * ログインの有効期限が切れた子の接続を閉じる。Access は接続時にだけログインを確認するため、
+   * 閉じない場合は、期限が切れた後も待機と通話を続けられる。
+   *
+   * @return 閉じた接続がある場合は true
+   */
+  private closeExpiredViewers(): boolean {
+    const expired = this.sockets("viewer").filter(([, info]) => mustClose(info));
+    for (const [ws] of expired) this.close(ws, CLOSE_EXPIRED, "expired");
+    return expired.length > 0;
   }
 
   // --- 待機 ---
@@ -276,7 +299,7 @@ export class CallRoom extends DurableObject<Env> {
     }
   }
 
-  /** 最後に待機を始めた子を選択する。応答が途絶えた接続は対象にしない。 */
+  /** 最後に待機を始めた子を選択する。応答が途絶えた接続と、ログインの期限が切れた接続は対象にしない。 */
   private standbyViewer(except?: WebSocket): [WebSocket, ViewerSocket] | undefined {
     const now = Date.now();
     return this.sockets("viewer")
@@ -286,7 +309,7 @@ export class CallRoom extends DurableObject<Env> {
           info.standbySince ?? 0,
           this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0,
         );
-        return ws !== except && info.standbySince !== null && now - lastSeen < ALIVE_WINDOW;
+        return ws !== except && info.standbySince !== null && !isExpired(info) && now - lastSeen < ALIVE_WINDOW;
       })
       .sort(([, a], [, b]) => b.standbySince! - a.standbySince!)[0];
   }
@@ -489,6 +512,9 @@ export class CallRoom extends DurableObject<Env> {
       );
     }
     if (!keepsStandby(reason) && !keepsOtherStandby(reason)) this.releaseStandby(call.viewerEmail);
+    // 通話中に子のログインの期限が切れた場合は、通話が終了した時点で接続を閉じる。
+    this.closeExpiredViewers();
+    await this.schedule();
     this.notifyPresence();
   }
 
@@ -500,8 +526,9 @@ export class CallRoom extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    if (this.closeExpiredViewers()) this.notifyPresence();
     const call = this.activeCall();
-    if (!call) return;
+    if (!call) return this.schedule();
     const result = checkTime(call, Date.now());
     if (result.type === "end") {
       await this.finish(call, result.call.endReason!);
@@ -509,7 +536,7 @@ export class CallRoom extends DurableObject<Env> {
       await this.save(result.call);
       this.sendConfirm(result.call);
     } else {
-      await this.schedule(call);
+      await this.schedule();
     }
   }
 
@@ -560,13 +587,19 @@ export class CallRoom extends DurableObject<Env> {
       Number(call.deviceIceLost), Number(call.viewerIceLost), call.reconnectingSince, call.orphanedSince,
       call.nextConfirmAt, call.confirmDeadline,
     );
-    await this.schedule(call);
+    await this.schedule();
   }
 
-  private async schedule(call: Call): Promise<void> {
-    const deadline = nextDeadline(call);
-    if (deadline === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(deadline);
+  /** 通話の時間制限と、通話していない子のログインの有効期限のうち、最も早い時刻に Alarm を設定する。 */
+  private async schedule(): Promise<void> {
+    const call = this.activeCall();
+    const deadlines = this.sockets("viewer")
+      .filter(([, info]) => info.callId === null)
+      .map(([, info]) => info.expiresAt ?? 0);
+    const callDeadline = call ? nextDeadline(call) : null;
+    if (callDeadline !== null) deadlines.push(callDeadline);
+    if (deadlines.length === 0) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.min(...deadlines));
   }
 
   private saveSnapshot(callId: string, column: SnapshotColumn, message: Message): void {
@@ -621,6 +654,15 @@ export class CallRoom extends DurableObject<Env> {
  */
 function keepsOtherStandby(reason: EndReason): boolean {
   return reason === "viewer_restarted" || reason === "connect_timeout" || reason === "connection_lost";
+}
+
+function isExpired(info: ViewerSocket): boolean {
+  return (info.expiresAt ?? 0) <= Date.now();
+}
+
+/** サポートを中断しないように、通話中の接続は、期限が切れても通話が終了するまで維持する。 */
+function mustClose(info: ViewerSocket): boolean {
+  return info.callId === null && isExpired(info);
 }
 
 function defaultDisplayName(email: string): string {
