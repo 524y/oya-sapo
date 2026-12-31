@@ -451,7 +451,7 @@ Android 15 以降では、`SYSTEM_ALERT_WINDOW` の権限を理由にサービ�
 
 ライブラリ付属の `ScreenCapturerAndroid` は使用せず、画面を取得するクラス(`ScreenCapturer`)を自作する。取得したフレームは、WebRTC の `CapturerObserver` に直接渡す。
 
-- **理由**: 版 150.7871.10 の `changeCaptureFormat()` は、`VirtualDisplay` を破棄して `createVirtualDisplay()` を再度呼び出す(クラスファイルで確認済み)。Android 14 以降では、同じ `MediaProjection` に対する2回目の呼び出しが `SecurityException` になる。このため、画面の回転に対応できない。
+- **理由**: 自作した時点のライブラリ(WebRTC M125)の `changeCaptureFormat()` は、`VirtualDisplay` を破棄して `createVirtualDisplay()` を再度呼び出す。Android 14 以降では、同じ `MediaProjection` に対する2回目の呼び出しが `SecurityException` になるため、画面の回転に対応できなかった。現在のライブラリ(M150)は、Android 12 以降では `VirtualDisplay` を再利用する(どちらもクラスファイルで確認済み)。フレームの間引きと再送も自作のクラスで行うため、継続して使用する。
 - **対応**: 回転時は `VirtualDisplay.resize()` と `setSurface()` を使用し、`VirtualDisplay` を再利用する。
   - Android 11 以前では、`resize()` の後の映像が変更前の幅で切り抜かれ、画面の一部が黒くなる(Android 11 のエミュレーターで確認済み)。このため、`VirtualDisplay` を作り直す。Android 13 以前では、同じ `MediaProjection` から2回以上作成できる。
 - **フレームレート**: 取得したフレームを間引いて最大 15fps にする。画面が静止している間は、最後のフレームを1秒ごとに再送する(第4章を参照)。
