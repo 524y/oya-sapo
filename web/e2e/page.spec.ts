@@ -19,6 +19,18 @@ test("端末名の変更と登録の解除", async ({ browser }) => {
   await close();
 });
 
+test("幅が 360px の画面でも、ボタンを折り返さずに1行に並べる", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser, { viewport: { width: 360, height: 740 } });
+  await pairByApi(viewer, parent, "母のスマホ");
+  await expect(viewer.getByRole("button", { name: "母のスマホで待機する" })).toBeVisible();
+  const groups = await viewer.locator(".actions").evaluateAll((elements) =>
+    elements.map((element) => [...element.children].map((child) => child.getBoundingClientRect().top)));
+  expect(groups.map((tops) => tops.length)).toEqual([2, 3]);
+  for (const tops of groups) expect(new Set(tops).size).toBe(1);
+  expect(await viewer.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await close();
+});
+
 test("ペアリングの画面を閉じると、登録後の接続の状態を一覧に反映する", async ({ browser }) => {
   const { viewer, parent, close } = await openPages(browser);
   await viewer.goto("/");

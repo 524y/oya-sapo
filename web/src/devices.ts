@@ -77,6 +77,7 @@ function render(): void {
         ? `最後の接続: ${dateFormat.format(device.lastSeenAt)}`
         : "まだ接続していません";
       info.append(name, seen);
+      item.append(info);
       if (device.sharedWith.length > 0) {
         const shared = document.createElement("p");
         shared.className = "hint";
@@ -92,7 +93,7 @@ function render(): void {
         const warning = document.createElement("div");
         warning.className = "message warning";
         warning.append(heading, items);
-        info.append(warning);
+        item.append(warning);
       }
       const actions = document.createElement("div");
       actions.className = "actions";
@@ -120,8 +121,9 @@ function render(): void {
       shareButton.setAttribute("aria-label", `${device.name}を共有`);
       renameButton.setAttribute("aria-label", `${device.name}の名前を変更`);
       revokeButton.setAttribute("aria-label", `${device.name}の登録を解除`);
-      actions.append(standbyButton, shareButton, renameButton, revokeButton);
-      item.append(info, actions);
+      actions.append(shareButton, renameButton, revokeButton);
+      info.after(standbyButton);
+      item.append(actions);
       return item;
     }),
   );
