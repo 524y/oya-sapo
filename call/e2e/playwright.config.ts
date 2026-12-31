@@ -9,7 +9,7 @@ const preinstalled = "/opt/pw-browsers/chromium";
 
 export default defineConfig({
   testDir: ".",
-  // サーバーは1家族(1通話)だけを扱うため、順番に実行する。
+  // 1つのサーバーと、固定の子のメールアドレスを使用するため、順番に実行する。
   workers: 1,
   forbidOnly: !!process.env.CI,
   timeout: 60_000,

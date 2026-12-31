@@ -2,8 +2,8 @@ import type { Message } from "@oya-sapo/protocol";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import {
-  advance, callRow, connectDevice, connectViewer, external, HANAKO, hub, iceServersFor, pairDevice, settle,
-  startCall, viewerRequest,
+  advance, callRow, connectDevice, connectViewer, external, HANAKO, iceServersFor, pairDevice, room, settle,
+  shareDevice, startCall, viewerRequest,
 } from "./helpers.ts";
 
 const SEC = 1000;
@@ -90,6 +90,8 @@ describe("待機と通話の開始", () => {
   });
 
   it("同じ子が別のページで待機すると、前のページの待機を解除する", async () => {
+    await pairDevice();
+    await shareDevice();
     const first = await connectViewer();
     first.send(standby());
     await settle();
@@ -122,15 +124,54 @@ describe("待機と通話の開始", () => {
     await device.expectNone("call.ended");
   });
 
-  it("別の端末には、サポート中であることを通知する", async () => {
-    const { viewer, callId } = await startCall();
-    const { token } = await pairDevice("父のタブレット");
-    const other = await connectDevice(token);
-    expect(await other.next("viewer.presence")).toMatchObject({ busy: true, displayName: "太郎" });
+  it("子が選択した端末とだけ接続する", async () => {
+    const [mother, father] = [await pairDevice("母のスマホ"), await pairDevice("父のタブレット")];
+    const viewer = await connectViewer(undefined, father.deviceId);
+    viewer.send(standby());
+    await settle();
+    const other = await connectDevice(mother.token);
+    expect(await other.next("viewer.presence")).toMatchObject({ standby: false });
     other.send({ type: "call.start" });
-    expect(await other.next("error")).toMatchObject({ code: "busy" });
+    expect(await other.next("error")).toMatchObject({ code: "viewer_unavailable" });
+    const device = await connectDevice(father.token);
+    device.send({ type: "call.start" });
+    await device.next("call.started");
+    expect(await viewer.next("call.started")).toMatchObject({ peerName: "父のタブレット" });
+  });
+
+  it("別の端末の通話中でも、通話を開始できる。それぞれの通話は互いに影響しない", async () => {
+    const first = await startCall();
+    const { deviceId, token } = await pairDevice("父のタブレット", HANAKO);
+    const viewer = await connectViewer(HANAKO, deviceId);
+    viewer.send(standby("花子"));
+    await settle();
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true, displayName: "花子", busy: false });
+    device.send({ type: "call.start" });
+    const { callId } = await device.next("call.started");
+    await viewer.next("call.started");
     viewer.send({ type: "call.end", callId });
-    expect(await other.next("viewer.presence")).toMatchObject({ busy: false, standby: false });
+    await device.next("call.ended");
+    await first.device.expectNone("call.ended");
+    await first.viewer.expectNone("call.ended");
+    expect(await callRow(first.callId)).toMatchObject({ state: "active" });
+  });
+
+  it("端末を共有している子が同時に待機している場合は、最後に待機を始めた子と接続する", async () => {
+    const { token } = await pairDevice();
+    await shareDevice();
+    const taro = await connectViewer();
+    taro.send(standby());
+    await settle();
+    const hanako = await connectViewer(HANAKO);
+    hanako.send(standby("花子"));
+    await settle();
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true, displayName: "花子" });
+    device.send({ type: "call.start" });
+    expect(await device.next("call.started")).toMatchObject({ peerName: "花子" });
+    await hanako.next("call.started");
+    await taro.expectNone("call.started");
   });
 });
 
@@ -173,7 +214,7 @@ describe("TURN の認証情報", () => {
     external.onTurn = () => new Promise((resolve) => { release = resolve; });
     device.send({ type: "call.start" });
     await vi.waitFor(() => expect(external.turnRequests).toHaveLength(2));
-    const id = await runInDurableObject(hub(), (_, state) =>
+    const id = await runInDurableObject(room(), (_, state) =>
       state.storage.sql.exec<{ id: string }>("SELECT id FROM calls").one().id);
     device.send({ type: "call.end", callId: id });
     await device.next("call.ended");
@@ -186,6 +227,7 @@ describe("TURN の認証情報", () => {
 describe("中継", () => {
   it("SDP と ICE candidate を相手だけに転送する", async () => {
     const { device, viewer, callId } = await startCall({ connected: false });
+    await shareDevice();
     const bystander = await connectViewer(HANAKO);
     device.send({ type: "rtc.offer", callId, sdp: "offer-sdp" });
     expect(await viewer.next("rtc.offer")).toEqual({ type: "rtc.offer", callId, sdp: "offer-sdp" });
@@ -220,6 +262,7 @@ describe("中継", () => {
 
   it("通話に参加していない接続からのメッセージを拒否する", async () => {
     const { device, viewer, callId } = await startCall();
+    await shareDevice();
     const other = await connectViewer(HANAKO);
     other.send({ type: "call.end", callId });
     expect(await other.next("error")).toMatchObject({ code: "not_in_call" });
@@ -348,7 +391,7 @@ describe("時間制限(Alarm)", () => {
     const { device, viewer, callId } = await startCall();
     viewer.send({ type: "call.end", callId });
     await device.next("call.ended");
-    expect(await runInDurableObject(hub(), (_, state) => state.storage.getAlarm())).toBeNull();
+    expect(await runInDurableObject(room(), (_, state) => state.storage.getAlarm())).toBeNull();
   });
 });
 
@@ -612,16 +655,17 @@ describe("WebSocket の再接続", () => {
 describe("Durable Object の休止", () => {
   it("休止から復帰しても、待機と通話の状態を維持する", async () => {
     const { device, viewer, callId } = await startCall();
-    await evictDurableObject(hub());
+    await evictDurableObject(room());
     viewer.send({ type: "screen.request", callId });
     await device.next("screen.request");
     expect(await callRow(callId)).toMatchObject({ state: "active" });
-    await evictDurableObject(hub());
+    await evictDurableObject(room());
     await advance(60 * MIN);
     await viewer.next("call.confirm");
   });
 
   it("ping には、保存した状態を変更せずに pong を返す", async () => {
+    await pairDevice();
     const viewer = await connectViewer();
     const pongs: unknown[] = [];
     const raw = (viewer as unknown as { ws: WebSocket }).ws;

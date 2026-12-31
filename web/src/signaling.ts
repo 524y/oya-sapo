@@ -1,4 +1,6 @@
-import { CLOSE_REPLACED, encodeMessage, parseMessage, PING, PONG, type Message, type MessageFrom } from "@oya-sapo/protocol";
+import {
+  CLOSE_REPLACED, CLOSE_REVOKED, encodeMessage, parseMessage, PING, PONG, type Message, type MessageFrom,
+} from "@oya-sapo/protocol";
 
 const PING_INTERVAL = 30_000;
 const PONG_TIMEOUT = 10_000;
@@ -20,6 +22,8 @@ interface Handlers {
   onDown(opened: boolean): void;
   /** 別のページに置き換えられた場合に呼び出す。再接続しない。 */
   onReplaced(): void;
+  /** 端末の登録が解除された場合に呼び出す。再接続しない。 */
+  onRevoked(): void;
 }
 
 /** 自動で再接続する WebSocket。 */
@@ -102,9 +106,10 @@ export class Signaling {
       if (parsed.ok) this.handlers.onMessage(parsed.message);
     };
     ws.onclose = ({ code }) => {
-      if (code !== CLOSE_REPLACED) return down();
+      if (code !== CLOSE_REPLACED && code !== CLOSE_REVOKED) return down();
       this.stop();
-      this.handlers.onReplaced();
+      if (code === CLOSE_REPLACED) this.handlers.onReplaced();
+      else this.handlers.onRevoked();
     };
   }
 

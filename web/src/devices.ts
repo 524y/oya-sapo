@@ -1,4 +1,7 @@
-import { issuePairingCode, listDevices, LoginRequiredError, renameDevice, revokeDevice, type Device } from "./api.ts";
+import {
+  HttpError, issuePairingCode, issueShareCode, listDevices, LoginRequiredError, redeemShareCode, renameDevice,
+  revokeDevice, type Device, type IssuedCode,
+} from "./api.ts";
 import { button, byId, setText } from "./dom.ts";
 import { missingWarnings } from "./labels.ts";
 
@@ -6,8 +9,11 @@ const POLL_INTERVAL = 3_000;
 
 const list = byId("devices");
 const status = byId("devices-status");
+/** 端末の追加と共有で、発行したコードを表示する画面 */
 const pairing = {
   dialog: byId<HTMLDialogElement>("pairing-dialog"),
+  title: byId("pairing-title"),
+  description: byId("pairing-description"),
   waiting: byId("pairing-waiting"),
   code: byId("pairing-code"),
   status: byId("pairing-status"),
@@ -18,11 +24,27 @@ const rename = {
   dialog: byId<HTMLDialogElement>("rename-dialog"),
   input: byId<HTMLInputElement>("rename-input"),
 };
-const revoke = { dialog: byId<HTMLDialogElement>("revoke-dialog"), name: byId("revoke-name") };
+const redeem = {
+  dialog: byId<HTMLDialogElement>("redeem-dialog"),
+  input: byId<HTMLInputElement>("redeem-code"),
+  error: byId("redeem-error"),
+};
+const revoke = {
+  dialog: byId<HTMLDialogElement>("revoke-dialog"),
+  name: byId("revoke-name"),
+  detail: byId("revoke-detail"),
+};
+
+interface Handlers {
+  onLoginRequired(): void;
+  onChange(devices: readonly Device[]): void;
+  /** このページの操作で、端末を使用できるようになった場合に呼び出す。 */
+  onAdded(id: string): void;
+}
 
 let devices: Device[] = [];
 let target: Device | null = null;
-let onLoginRequired = () => {};
+let handlers: Handlers;
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "short" });
 
@@ -30,13 +52,14 @@ export async function refreshDevices(): Promise<void> {
   try {
     devices = await listDevices();
     render();
+    handlers.onChange(devices);
   } catch (error) {
     showError(error, "端末の一覧を取得できませんでした。通信状態を確認して、ページを再読み込みしてください。");
   }
 }
 
 function showError(error: unknown, message: string): void {
-  if (error instanceof LoginRequiredError) onLoginRequired();
+  if (error instanceof LoginRequiredError) handlers.onLoginRequired();
   setText(status, error instanceof LoginRequiredError ? "ログインが必要です。" : message);
   status.hidden = false;
 }
@@ -54,6 +77,12 @@ function render(): void {
         ? `最後の接続: ${dateFormat.format(device.lastSeenAt)}`
         : "まだ接続していません";
       info.append(name, seen);
+      if (device.sharedWith.length > 0) {
+        const shared = document.createElement("p");
+        shared.className = "hint";
+        shared.textContent = `共有している人: ${device.sharedWith.join("、")}`;
+        info.append(shared);
+      }
       const warnings = missingWarnings(device.missing ?? []);
       if (warnings.length > 0) {
         const heading = document.createElement("p");
@@ -67,6 +96,7 @@ function render(): void {
       }
       const actions = document.createElement("div");
       actions.className = "actions";
+      const shareButton = button("共有", () => void openShare(device));
       const renameButton = button("名前を変更", () => {
         target = device;
         rename.input.value = device.name;
@@ -75,30 +105,77 @@ function render(): void {
       const revokeButton = button("登録を解除", () => {
         target = device;
         setText(revoke.name, device.name);
+        setText(
+          revoke.detail,
+          device.sharedWith.length > 0
+            ? "共有しているほかの人は、引き続き接続できます。もう一度使用するには、共有コードまたはペアリングコードの入力が必要です。"
+            : "もう一度使用するには、端末でペアリングコードの入力が必要です。",
+        );
         revoke.dialog.showModal();
       });
+      shareButton.setAttribute("aria-label", `${device.name}を共有`);
       renameButton.setAttribute("aria-label", `${device.name}の名前を変更`);
       revokeButton.setAttribute("aria-label", `${device.name}の登録を解除`);
-      actions.append(renameButton, revokeButton);
+      actions.append(shareButton, renameButton, revokeButton);
       item.append(info, actions);
       return item;
     }),
   );
-  setText(status, "登録済みの端末はありません。「端末を追加」を押して、相手の端末を登録してください。");
+  setText(status, "登録済みの端末はありません。「端末を追加」を押して相手の端末を登録するか、「共有コードを入力」を押して共有された端末を追加してください。");
   status.hidden = devices.length > 0;
 }
 
-async function openPairing(): Promise<void> {
-  const known = new Set(devices.map((device) => device.id));
+interface CodeRequest {
+  title: string;
+  description: string;
+  issue(): Promise<IssuedCode>;
+  /** 発行した時点と現在の一覧を比較し、コードが使用された場合は、完了を伝える文章を返す。 */
+  findResult(before: readonly Device[]): string | null;
+}
+let request: CodeRequest;
+
+const openPairing = () =>
+  openCode({
+    title: "端末を追加",
+    description: "追加する端末でアプリを開き、次のペアリングコードと端末名を入力してください。登録済みの端末では、状態の表示を長押しして設定を開き、「サポートする人を追加」を押してください。",
+    issue: issuePairingCode,
+    findResult(before) {
+      const added = devices.find(({ id, addedAt }) => before.find((device) => device.id === id)?.addedAt !== addedAt);
+      if (!added) return null;
+      handlers.onAdded(added.id);
+      return `「${added.name}」を登録しました。`;
+    },
+  });
+
+const openShare = (target: Device) =>
+  openCode({
+    title: `「${target.name}」を共有`,
+    description: "共有する人に、次のコードを伝えてください。その人の閲覧ページで「共有コードを入力」を押して入力すると、この端末をサポートできるようになります。",
+    issue: () => issueShareCode(target.id),
+    findResult(before) {
+      const members = (list: readonly Device[]) => list.find(({ id }) => id === target.id)?.sharedWith ?? [];
+      const added = members(devices).find((email) => !members(before).includes(email));
+      return added ? `${added} と共有しました。` : null;
+    },
+  });
+
+async function openCode(next: CodeRequest): Promise<void> {
+  request = next;
+  // 別の端末やページでの変更を、コードの使用と判定しないように、最新の一覧と比較する。
+  await refreshDevices();
+  const before = devices;
   let expiresAt: number;
   try {
-    const issued = await issuePairingCode();
+    const issued = await next.issue();
     expiresAt = issued.expiresAt;
     setText(pairing.code, `${issued.code.slice(0, 4)} ${issued.code.slice(4)}`);
   } catch (error) {
-    showError(error, "ペアリングコードを発行できませんでした。もう一度「端末を追加」を押してください。");
+    pairing.dialog.close();
+    showError(error, "コードを発行できませんでした。ページを再読み込みして、もう一度操作してください。");
     return;
   }
+  setText(pairing.title, next.title);
+  setText(pairing.description, next.description);
   pairing.waiting.hidden = false;
   pairing.done.hidden = true;
   pairing.renew.hidden = true;
@@ -111,26 +188,64 @@ async function openPairing(): Promise<void> {
       pairing.renew.hidden = false;
       return;
     }
-    setText(pairing.status, `有効期限: あと約${minutes}分。登録が完了すると、ここに表示されます。`);
+    setText(pairing.status, `有効期限: あと約${minutes}分。完了すると、ここに表示されます。`);
     await refreshDevices();
-    const added = devices.find((device) => !known.has(device.id));
-    if (added) {
-      setText(pairing.done, `「${added.name}」を登録しました。`);
+    const result = next.findResult(before);
+    if (result) {
+      setText(pairing.done, result);
       pairing.waiting.hidden = true;
       pairing.done.hidden = false;
       return;
     }
-    timer = window.setTimeout(update, POLL_INTERVAL);
+    // 一覧の取得中に閉じた場合は、確認を続けない。
+    if (pairing.dialog.open) timer = window.setTimeout(update, POLL_INTERVAL);
   };
   clearTimeout(timer);
   await update();
 }
 let timer = 0;
 
-export function initDevices(handlers: { onLoginRequired: () => void }): void {
-  onLoginRequired = handlers.onLoginRequired;
+async function submitShareCode(): Promise<void> {
+  redeem.error.hidden = true;
+  // 全角の数字と、区切りの空白も受け付ける。
+  const code = redeem.input.value.normalize("NFKC").replaceAll(/\D/g, "");
+  try {
+    if (code.length !== 8) throw new HttpError(400);
+    const { id } = await redeemShareCode(code);
+    redeem.dialog.close();
+    await refreshDevices();
+    handlers.onAdded(id);
+  } catch (error) {
+    if (error instanceof LoginRequiredError) {
+      redeem.dialog.close();
+      return showError(error, "");
+    }
+    const status = error instanceof HttpError ? error.status : null;
+    setText(
+      redeem.error,
+      status === 400
+        ? "コードが正しくないか、期限が切れています。新しいコードを発行してもらい、入力し直してください。"
+        : status === 429
+          ? "試した回数が多すぎます。1分ほど待ってから、もう一度押してください。"
+          : "端末を追加できませんでした。通信状態を確認して、もう一度押してください。",
+    );
+    redeem.error.hidden = false;
+  }
+}
+
+export function initDevices(next: Handlers): void {
+  handlers = next;
   byId("add-device").addEventListener("click", openPairing);
-  pairing.renew.addEventListener("click", openPairing);
+  pairing.renew.addEventListener("click", () => openCode(request));
+  byId("enter-share-code").addEventListener("click", () => {
+    redeem.input.value = "";
+    redeem.error.hidden = true;
+    redeem.dialog.showModal();
+  });
+  byId("redeem-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void submitShareCode();
+  });
   byId("pairing-close").addEventListener("click", () => pairing.dialog.close());
   pairing.dialog.addEventListener("close", () => {
     clearTimeout(timer);

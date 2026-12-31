@@ -20,6 +20,8 @@ export interface ViewerOptions {
   headless: boolean;
   /** 疑似マイクの代わりに、PC のマイクを使用する。 */
   realMic: boolean;
+  /** 待機するときに選択する端末名。省略した場合は、1-2 で登録した端末、または登録済みの唯一の端末を選択する。 */
+  deviceName: string | undefined;
   /** ログインの状態などを保存するディレクトリ */
   profile: string;
 }
@@ -51,12 +53,14 @@ export class Viewer {
   private readonly options: ViewerOptions;
   private readonly signal: AbortSignal;
   private relay = false;
+  private deviceName: string | undefined;
 
   private constructor(context: BrowserContext, page: Page, options: ViewerOptions, signal: AbortSignal) {
     this.context = context;
     this.page = page;
     this.options = options;
     this.signal = signal;
+    this.deviceName = options.deviceName;
   }
 
   static async launch(options: ViewerOptions, signal: AbortSignal): Promise<Viewer> {
@@ -163,12 +167,25 @@ export class Viewer {
   }
 
   async standby(): Promise<void> {
+    await this.selectDevice();
     await this.page.locator("#display-name").fill(VIEWER_NAME);
     await this.page.locator("#start-standby").click();
     // 端末でアプリを開いている場合は、すぐに通話が始まり、待機中の表示が消える。
     const waiting = this.page.locator("#standby-status", { hasText: "待機中" });
     await waitFor("待機の開始", { timeout: 30_000, signal: this.signal }, async () =>
       (await waiting.isVisible()) || (await this.state()).call !== null);
+  }
+
+  private async selectDevice(): Promise<void> {
+    const select = this.page.locator("#standby-device");
+    const names = await select.locator("option:not([value=''])").allTextContents();
+    const name = this.deviceName ?? (names.length === 1 ? names[0] : undefined);
+    if (name === undefined || names.filter((other) => other === name).length !== 1) {
+      throw new Error(names.length === 0
+        ? "閲覧ページに端末が登録されていません。先に 1-2 を実行してください"
+        : `閲覧ページで選択する端末を特定できません。--device-name で、重複しない端末名を指定してください: ${names.join("、")}`);
+    }
+    await select.selectOption({ label: name });
   }
 
   /** 通話中の場合は終了し、待機中の場合は解除する。 */
@@ -206,6 +223,7 @@ export class Viewer {
     const done = this.page.locator("#pairing-done");
     await done.waitFor({ timeout: 30_000 });
     const message = (await done.textContent()) ?? "";
+    this.deviceName = /「(.+)」/.exec(message)?.[1] ?? this.deviceName;
     await this.closePairing();
     return { message, devices: await this.page.locator("#devices strong").allTextContents() };
   }

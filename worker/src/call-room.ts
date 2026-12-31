@@ -25,21 +25,22 @@ import {
   type Call,
   type Party,
 } from "./call.ts";
-import { generateDeviceToken, generatePairingCode, hash, readDeviceToken } from "./credentials.ts";
-import type { Env } from "./env.ts";
+import { REGISTRY_NAME, type Env } from "./env.ts";
 import { errorName, log } from "./log.ts";
 import { generateIceServers, STUN_ONLY, TurnError } from "./turn.ts";
 
-const PAIRING_CODE_TTL = 10 * 60_000;
-const MAX_PAIRING_FAILURES = 5;
 /**
  * クライアントは30秒ごとに ping を送信する。ブラウザが背面のタイマーを1分間隔まで
  * 遅らせる場合があるため、余裕を持たせる。
  */
 const ALIVE_WINDOW = 150_000;
+/** 端末が最後に報告した、不足している設定を保存するキー */
+const MISSING_KEY = "missing";
 
-/** Worker が認証した子のメールアドレスを Durable Object に渡すヘッダー */
+/** Worker が認証した子のメールアドレスを渡すヘッダー */
 export const VIEWER_HEADER = "X-Oya-Sapo-Viewer";
+/** Worker が認証した親の端末の ID を渡すヘッダー */
+export const DEVICE_HEADER = "X-Oya-Sapo-Device";
 
 interface DeviceSocket {
   role: "device";
@@ -63,15 +64,6 @@ interface ViewerSocket {
 }
 type SocketInfo = DeviceSocket | ViewerSocket;
 
-export interface Device {
-  id: string;
-  name: string;
-  createdAt: number;
-  lastSeenAt: number | null;
-  /** 端末で不足している設定。端末が一度も報告していない場合は null。 */
-  missing: MissingItem[] | null;
-}
-
 type SnapshotColumn = "device_screen" | "device_audio" | "viewer_audio";
 
 type CallRow = {
@@ -91,20 +83,6 @@ type CallRow = {
 } & Record<SnapshotColumn, string | null>;
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS devices (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL,
-  last_seen_at INTEGER,
-  revoked_at INTEGER,
-  missing TEXT
-);
-CREATE TABLE IF NOT EXISTS pairing_codes (
-  code_hash TEXT PRIMARY KEY,
-  expires_at INTEGER NOT NULL,
-  failed_attempts INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS viewers (
   email TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
@@ -131,95 +109,37 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE INDEX IF NOT EXISTS calls_active ON calls (state) WHERE state != 'ended';
 `;
 
-export class FamilyHub extends DurableObject<Env> {
+/**
+ * 1台の親の端末の、待機と通話を管理する。端末ごとに、端末の ID を名前として生成する。
+ *
+ * 接続できるかどうかは、Worker が Registry で確認してから転送する。
+ */
+export class CallRoom extends DurableObject<Env> {
   private readonly sql = this.ctx.storage.sql;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql.exec(SCHEMA);
-    this.migrate();
     // 休止から復帰させずに死活確認へ応答する。
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
 
-  /** 作成済みのテーブルに、後から追加した列を追加する。 */
-  private migrate(): void {
-    const columns = this.sql.exec<{ name: string }>("SELECT name FROM pragma_table_info('devices')").toArray();
-    if (!columns.some(({ name }) => name === "missing")) this.sql.exec("ALTER TABLE devices ADD COLUMN missing TEXT");
-  }
-
-  // --- 端末とペアリング(Worker から RPC で呼び出す) ---
-
-  async issuePairingCode(): Promise<{ code: string; expiresAt: number }> {
-    const code = generatePairingCode();
-    const codeHash = await hash(code);
-    const expiresAt = Date.now() + PAIRING_CODE_TTL;
-    // 有効なコードは同時に1件とする。
-    this.sql.exec("DELETE FROM pairing_codes");
-    this.sql.exec("INSERT INTO pairing_codes (code_hash, expires_at) VALUES (?, ?)", codeHash, expiresAt);
-    log("pairing_code_issued");
-    return { code, expiresAt };
-  }
-
-  /** コードが無効な場合は、理由(誤り、期限切れ、失効)を区別せずに null を返す。 */
-  async pairDevice(code: string, name: string): Promise<{ deviceId: string; token: string } | null> {
-    const token = generateDeviceToken();
-    const [codeHash, tokenHash] = await Promise.all([hash(code), hash(token)]);
-    const now = Date.now();
-    this.sql.exec("DELETE FROM pairing_codes WHERE expires_at <= ?", now);
-    const row = this.sql
-      .exec<{ code_hash: string; failed_attempts: number }>("SELECT code_hash, failed_attempts FROM pairing_codes")
-      .toArray()[0];
-    if (!row) return null;
-    if (row.code_hash !== codeHash) {
-      if (row.failed_attempts + 1 >= MAX_PAIRING_FAILURES) {
-        this.sql.exec("DELETE FROM pairing_codes");
-        log("pairing_code_locked");
-      } else {
-        this.sql.exec("UPDATE pairing_codes SET failed_attempts = failed_attempts + 1");
-      }
-      return null;
-    }
-    this.sql.exec("DELETE FROM pairing_codes");
-    const deviceId = crypto.randomUUID();
-    this.sql.exec(
-      "INSERT INTO devices (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)",
-      deviceId, name, tokenHash, now,
-    );
-    log("device_paired", { deviceId });
-    return { deviceId, token };
-  }
-
-  listDevices(): Device[] {
-    return this.sql
-      .exec<{ id: string; name: string; created_at: number; last_seen_at: number | null; missing: string | null }>(
-        "SELECT id, name, created_at, last_seen_at, missing FROM devices WHERE revoked_at IS NULL ORDER BY created_at",
-      )
-      .toArray()
-      .map((row) => ({
-        id: row.id, name: row.name, createdAt: row.created_at, lastSeenAt: row.last_seen_at,
-        missing: parseMissing(row.missing),
-      }));
-  }
-
-  renameDevice(id: string, name: string): boolean {
-    return (
-      this.sql.exec("UPDATE devices SET name = ? WHERE id = ? AND revoked_at IS NULL", name, id).rowsWritten > 0
-    );
-  }
-
-  async revokeDevice(id: string): Promise<boolean> {
-    const updated = this.sql.exec(
-      "UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", Date.now(), id,
-    ).rowsWritten;
-    if (updated === 0) return false;
-    log("device_revoked", { deviceId: id });
+  /**
+   * Registry で端末を使用できなくなった子の、接続と通話を終了する。Worker から RPC で呼び出す。
+   * deviceDeleted が true の場合は、親の端末の接続も終了し、保存した情報を削除する。
+   */
+  async removeViewer(email: string, deviceDeleted: boolean): Promise<void> {
     const call = this.activeCall();
-    if (call?.deviceId === id) await this.finish(call, "device_revoked");
-    for (const [ws, info] of this.sockets("device")) {
-      if (info.deviceId === id) this.close(ws, CLOSE_REVOKED, "revoked");
+    if (call && (deviceDeleted || call.viewerEmail === email)) await this.finish(call, "device_revoked");
+    for (const [ws, info] of this.sockets()) {
+      if (info.role === "device" ? deviceDeleted : info.email === email) this.close(ws, CLOSE_REVOKED, "revoked");
     }
-    return true;
+    this.sql.exec("DELETE FROM viewers WHERE email = ?", email);
+    if (deviceDeleted) {
+      this.sql.exec("DELETE FROM calls");
+      this.ctx.storage.kv.delete(MISSING_KEY);
+    }
+    this.notifyPresence();
   }
 
   // --- WebSocket ---
@@ -229,28 +149,20 @@ export class FamilyHub extends DurableObject<Env> {
       return new Response(null, { status: 426, headers: { Upgrade: "websocket" } });
     }
     const viewerEmail = request.headers.get(VIEWER_HEADER);
-    return viewerEmail ? this.acceptViewer(viewerEmail) : this.acceptDevice(request);
+    if (viewerEmail) return this.acceptViewer(viewerEmail);
+    const deviceId = request.headers.get(DEVICE_HEADER);
+    return deviceId ? this.acceptDevice(deviceId) : new Response(null, { status: 403 });
   }
 
   private acceptViewer(email: string): Response {
     return this.accept({ role: "viewer", email, standbySince: null, callId: null, connectedAt: Date.now() });
   }
 
-  private async acceptDevice(request: Request): Promise<Response> {
-    const token = readDeviceToken(request);
-    const device = token && this.sql
-      .exec<{ id: string }>("SELECT id FROM devices WHERE token_hash = ? AND revoked_at IS NULL", await hash(token))
-      .toArray()[0];
-    if (!device) return Response.json({ error: "invalid_token" }, { status: 401 });
-
-    const now = Date.now();
-    this.sql.exec("UPDATE devices SET last_seen_at = ? WHERE id = ?", now, device.id);
+  private async acceptDevice(deviceId: string): Promise<Response> {
     // 回線の切り替えなどで残った古い接続を閉じる。通話への復帰は call.resume で行う。
-    for (const [ws, info] of this.sockets("device")) {
-      if (info.deviceId === device.id) this.close(ws, CLOSE_REPLACED, "replaced");
-    }
+    for (const [ws] of this.sockets("device")) this.close(ws, CLOSE_REPLACED, "replaced");
     await this.updateSockets();
-    const response = this.accept({ role: "device", deviceId: device.id, callId: null, connectedAt: now });
+    const response = this.accept({ role: "device", deviceId, callId: null, connectedAt: Date.now() });
     this.notifyPresence();
     return response;
   }
@@ -384,13 +296,8 @@ export class FamilyHub extends DurableObject<Env> {
     const call = this.activeCall();
     const email = call?.viewerEmail ?? viewer?.[1].email;
     const displayName = email ? this.displayName(email) : this.lastDisplayName();
-    for (const [ws, info] of this.sockets("device")) {
-      this.send(ws, {
-        type: "viewer.presence",
-        standby: viewer !== undefined,
-        displayName,
-        busy: call !== undefined && call.deviceId !== info.deviceId,
-      });
+    for (const [ws] of this.sockets("device")) {
+      this.send(ws, { type: "viewer.presence", standby: viewer !== undefined, displayName, busy: false });
     }
   }
 
@@ -412,18 +319,22 @@ export class FamilyHub extends DurableObject<Env> {
 
   // --- 端末の状態 ---
 
-  /** 親アプリは再接続後の call.resume より先に送信するため、接続ではなく端末で通話を特定する。 */
-  private updateDeviceStatus(deviceId: string, message: MessageOf<"device.status">): void {
-    this.sql.exec("UPDATE devices SET missing = ? WHERE id = ?", JSON.stringify(message.missing), deviceId);
+  /** 親アプリは再接続後の call.resume より先に送信するため、接続に通話が割り当てられていない場合も転送する。 */
+  private async updateDeviceStatus(deviceId: string, message: MessageOf<"device.status">): Promise<void> {
+    this.ctx.storage.kv.put(MISSING_KEY, message.missing);
     const call = this.activeCall();
-    if (call?.deviceId === deviceId) this.sendTo(call, "viewer", message);
+    if (call) this.sendTo(call, "viewer", message);
+    // 端末の一覧に表示するために、Registry にも保存する。失敗しても、通話には影響しない。
+    try {
+      await this.registry().saveMissing(deviceId, message.missing);
+    } catch (error) {
+      log("device_status_not_saved", { deviceId, errorName: errorName(error) });
+    }
   }
 
   /** 通話を開始または復帰した子に、保存した端末の状態を送信する。 */
   private sendDeviceStatus(call: Call): void {
-    const row = this.sql
-      .exec<{ missing: string | null }>("SELECT missing FROM devices WHERE id = ?", call.deviceId).one();
-    const missing = parseMissing(row.missing);
+    const missing = this.ctx.storage.kv.get<MissingItem[]>(MISSING_KEY);
     if (missing) this.sendTo(call, "viewer", { type: "device.status", missing });
   }
 
@@ -432,10 +343,6 @@ export class FamilyHub extends DurableObject<Env> {
   private async startCall(ws: WebSocket, info: DeviceSocket): Promise<void> {
     const existing = this.activeCall();
     if (existing) {
-      if (existing.deviceId !== info.deviceId) {
-        this.send(ws, { type: "error", code: "busy" });
-        return;
-      }
       if (info.callId === existing.id) return; // 重複した要求
       // 親がアプリを開き直した場合は、待機を維持したまま新しい通話に置き換える。
       await this.finish(existing, "device_restarted");
@@ -453,14 +360,18 @@ export class FamilyHub extends DurableObject<Env> {
     log("call_started", { callId: call.id, deviceId: call.deviceId });
     this.notifyPresence();
 
-    const iceServers = await this.issueIceServers(call.id);
+    // 接続の確認の直後に解除された場合に備えて、子が端末を使用できることを、通話を始める前にもう一度確認する。
+    const [iceServers, deviceName] = await Promise.all([
+      this.issueIceServers(call.id), this.registry().deviceName(call.viewerEmail, call.deviceId),
+    ]);
     // 認証情報の取得中に通話が終了した場合は、開始を通知しない。
     if (this.activeCall()?.id !== call.id) return;
+    if (deviceName === null) return this.removeViewer(call.viewerEmail, false);
     this.sendTo(call, "device", {
       type: "call.started", callId: call.id, iceServers: iceServers.device, peerName: this.displayName(call.viewerEmail),
     });
     this.sendTo(call, "viewer", {
-      type: "call.started", callId: call.id, iceServers: iceServers.viewer, peerName: this.deviceName(call.deviceId),
+      type: "call.started", callId: call.id, iceServers: iceServers.viewer, peerName: deviceName,
     });
     this.sendDeviceStatus(call);
     if (iceServers.fallback) {
@@ -631,9 +542,7 @@ export class FamilyHub extends DurableObject<Env> {
   private findCall(id: string, info: SocketInfo): Call | undefined {
     const row = this.callRow(id);
     if (!row) return undefined;
-    const isParticipant =
-      info.role === "device" ? row.device_id === info.deviceId : row.viewer_email === info.email;
-    return isParticipant ? toCall(row) : undefined;
+    return info.role === "device" || row.viewer_email === info.email ? toCall(row) : undefined;
   }
 
   private async save(call: Call): Promise<void> {
@@ -664,8 +573,8 @@ export class FamilyHub extends DurableObject<Env> {
     this.sql.exec(`UPDATE calls SET ${column} = ? WHERE id = ?`, encodeMessage(message), callId);
   }
 
-  private deviceName(id: string): string {
-    return this.sql.exec<{ name: string }>("SELECT name FROM devices WHERE id = ?", id).one().name;
+  private registry() {
+    return this.env.REGISTRY.getByName(REGISTRY_NAME);
   }
 
   // --- 送信 ---
@@ -716,10 +625,6 @@ function keepsOtherStandby(reason: EndReason): boolean {
 
 function defaultDisplayName(email: string): string {
   return email.split("@")[0]!.slice(0, 40) || "家族";
-}
-
-function parseMissing(json: string | null): MissingItem[] | null {
-  return json === null ? null : (JSON.parse(json) as MissingItem[]);
 }
 
 function toCall(row: CallRow): Call {

@@ -3,7 +3,8 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { generateDeviceToken, generatePairingCode } from "../src/credentials.ts";
 import {
-  advance, callRow, connectDevice, connectViewer, hub, issueCode, pair, pairDevice, settle, startCall, viewerRequest,
+  advance, callRow, connectDevice, connectViewer, HANAKO, issueCode, pair, pairDevice, registry, room, settle,
+  shareDevice, startCall, viewerRequest,
 } from "./helpers.ts";
 
 const wrong = (code: string) => String((Number(code) + 1) % 100_000_000).padStart(8, "0");
@@ -18,7 +19,8 @@ describe("ペアリング", () => {
     await connectDevice(token);
     const { devices } = await (await viewerRequest("/api/viewer/devices")).json<{ devices: object[] }>();
     expect(devices).toEqual([
-      { id: deviceId, name: "母のスマホ", createdAt: expect.any(Number), lastSeenAt: expect.any(Number), missing: null },
+      { id: deviceId, name: "母のスマホ", addedAt: expect.any(Number), lastSeenAt: expect.any(Number), missing: null,
+        sharedWith: [] },
     ]);
   });
 
@@ -28,7 +30,13 @@ describe("ペアリング", () => {
     expect((await pair(code)).status).toBe(403);
   });
 
-  it("新しいコードを発行すると、前のコードは無効になる", async () => {
+  it("ほかの子が新しいコードを発行しても、前のコードを使用できる", async () => {
+    const code = await issueCode();
+    await issueCode(HANAKO);
+    expect((await pair(code)).status).toBe(201);
+  });
+
+  it("新しいコードを発行すると、同じ子の前のコードは無効になる", async () => {
     const first = await issueCode();
     const second = await issueCode();
     expect((await pair(first)).status).toBe(403);
@@ -57,9 +65,16 @@ describe("ペアリング", () => {
     expect((await pair(second)).status).toBe(403);
   });
 
+  it("誤ったコードの失敗は、有効なコードすべてに記録する", async () => {
+    const [first, second] = [await issueCode(), await issueCode(HANAKO)];
+    for (let i = 0; i < 5; i++) expect((await pair(wrong(first))).status).toBe(403);
+    expect((await pair(first)).status).toBe(403);
+    expect((await pair(second)).status).toBe(403);
+  });
+
   it("同じ接続元からの試行回数を制限する", async () => {
     const statuses: number[] = [];
-    for (let i = 0; i < 12; i++) statuses.push((await pair("00000000", "端末", "192.0.2.1")).status);
+    for (let i = 0; i < 12; i++) statuses.push((await pair("00000000", "端末", { ip: "192.0.2.1" })).status);
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(403));
     expect(statuses.slice(10)).toEqual([429, 429]);
   });
@@ -74,10 +89,10 @@ describe("ペアリング", () => {
   it("トークンとコードは、ハッシュだけを保存する", async () => {
     const { token } = await pairDevice();
     const code = await issueCode();
-    const stored = await runInDurableObject(hub(), (_, state) =>
+    const stored = await runInDurableObject(registry(), (_, state) =>
       JSON.stringify([
         state.storage.sql.exec("SELECT * FROM devices").toArray(),
-        state.storage.sql.exec("SELECT * FROM pairing_codes").toArray(),
+        state.storage.sql.exec("SELECT * FROM codes").toArray(),
       ]));
     expect(stored).not.toContain(token);
     expect(stored).not.toContain(code);
@@ -117,7 +132,8 @@ describe("端末の権限の不足", () => {
     device.send({ type: "device.status", missing: ["overlay", "microphone"] });
     await settle();
     expect(await listMissing()).toEqual({ [first.deviceId]: ["overlay", "microphone"], [second.deviceId]: null });
-    await evictDurableObject(hub());
+    await evictDurableObject(registry());
+    await evictDurableObject(room());
     expect(await listMissing()).toMatchObject({ [first.deviceId]: ["overlay", "microphone"] });
     device.send({ type: "device.status", missing: [] });
     await settle();
@@ -146,7 +162,8 @@ describe("端末の権限の不足", () => {
     await viewer.next("call.started");
     expect(await viewer.next("device.status")).toEqual({ type: "device.status", missing: ["overlay"] });
 
-    const bystander = await connectViewer("hanako@example.com");
+    await shareDevice();
+    const bystander = await connectViewer(HANAKO);
     device.send({ type: "device.status", missing: [] });
     expect(await viewer.next("device.status")).toEqual({ type: "device.status", missing: [] });
     // 別の端末の状態は、通話中の子に通知しない。
@@ -176,17 +193,6 @@ describe("端末の権限の不足", () => {
     resumed.send({ type: "call.resume", callId });
     expect(await resumed.next("device.status")).toMatchObject({ missing: ["notifications"] });
     expect(await callRow(callId)).toMatchObject({ state: "active" });
-  });
-
-  it("列を追加する前のデータベースを移行し、登録済みの端末を維持する", async () => {
-    const { deviceId, token } = await pairDevice("母のスマホ");
-    await runInDurableObject(hub(), (_, state) => { state.storage.sql.exec("ALTER TABLE devices DROP COLUMN missing"); });
-    await evictDurableObject(hub());
-    expect(await listMissing()).toEqual({ [deviceId]: null });
-    const device = await connectDevice(token);
-    device.send({ type: "device.status", missing: ["overlay"] });
-    await settle();
-    expect(await listMissing()).toEqual({ [deviceId]: ["overlay"] });
   });
 });
 

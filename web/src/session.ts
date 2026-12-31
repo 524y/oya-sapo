@@ -8,6 +8,7 @@ export type Phase = "idle" | "starting" | "standby" | "call" | "ending";
 export type Notice =
   | { type: "mic_error"; name: string }
   | { type: "replaced" }
+  | { type: "revoked" }
   | { type: "ended"; reason: EndReason };
 
 export interface SessionState {
@@ -38,8 +39,8 @@ export interface CallView {
 interface Handlers {
   onChange(state: SessionState): void;
   onTrack(track: MediaStreamTrack): void;
-  /** WebSocket に接続できない場合に、ログインの有効期限を確認する。 */
-  onConnectFailed(): void;
+  /** WebSocket に接続できない場合に、ログインの有効期限と、端末の登録が解除されていないかを確認する。 */
+  onConnectFailed(deviceId: string): void;
 }
 
 const INITIAL: SessionState = {
@@ -59,6 +60,7 @@ export class Session {
   private rtc: RtcCall | null = null;
   private callId: string | null = null;
   private displayName = "";
+  private deviceId = "";
   private endTimer = 0;
   /**
    * サーバーも同じ時間制限で通話を終了するが、回線が切断されている間は、終了の通知を受信できない。
@@ -76,8 +78,9 @@ export class Session {
     return this.state;
   }
 
-  async startStandby(displayName: string): Promise<void> {
+  async startStandby(deviceId: string, displayName: string): Promise<void> {
     if (this.state.phase !== "idle") return;
+    this.deviceId = deviceId;
     this.displayName = displayName;
     this.update({ phase: "starting", notice: null, muted: false });
     try {
@@ -90,14 +93,16 @@ export class Session {
     this.update({ phase: "standby" });
     const url = new URL("/api/viewer/ws", location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("device", deviceId);
     this.signaling = new Signaling(url.href, {
       onOpen: () => this.handleOpen(),
       onMessage: (message) => this.handleMessage(message),
       onDown: (opened) => {
         this.update({ online: false });
-        if (!opened) this.handlers.onConnectFailed();
+        if (!opened) this.handlers.onConnectFailed(deviceId);
       },
       onReplaced: () => this.reset({ type: "replaced" }),
+      onRevoked: () => this.reset({ type: "revoked" }),
     });
   }
 
@@ -105,6 +110,11 @@ export class Session {
     if (this.state.phase !== "standby") return;
     this.signaling?.send({ type: "viewer.standby", active: false });
     this.reset(null);
+  }
+
+  /** WebSocket の切断中に、端末の登録が解除されたことを確認した場合に呼び出す。 */
+  handleRevoked(deviceId: string): void {
+    if (this.signaling && this.deviceId === deviceId) this.reset({ type: "revoked" });
   }
 
   endCall(): void {

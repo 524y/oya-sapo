@@ -21,6 +21,7 @@ export interface RunOptions {
   realMic: boolean;
   grantPermissions: boolean;
   rePair: boolean;
+  deviceName: string | undefined;
   minutes: number;
 }
 

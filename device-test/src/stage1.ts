@@ -6,6 +6,9 @@ import { APP, findCallChip, findConsentButton, findElements, type UiElement } fr
 import { VIEWER_NAME } from "./viewer.ts";
 import { sleep, waitFor } from "./wait.ts";
 
+/** アプリの設定の、端末名の表示(strings.xml の settings_device_name) */
+const NAME_PREFIX = "端末名: ";
+
 const isEditText = ({ className }: UiElement) => className.endsWith("EditText");
 
 async function openAppAndRead({ device, signal }: Context): Promise<UiElement[]> {
@@ -40,45 +43,54 @@ async function pair(context: Context): Promise<Outcome> {
   await viewer.idle();
   const elements = await openAppAndRead(context);
   if (showsSetup(elements)) throw new Error("「はじめの設定」が完了していません。先に 1-1 を行ってください");
-  if (!elements.some(isEditText)) {
+  const registered = !elements.some(isEditText);
+  let name = "";
+  if (registered) {
     if (!context.rePair) {
-      return notRun("端末は登録済みである。現在の登録を上書きして確認する場合は、--re-pair を指定する");
+      return notRun("端末は登録済みである。「サポートする人を追加」で確認する場合は、--re-pair を指定する");
     }
     // 状態の表示を長押しすると、設定が開く。
     const status = elements.filter(({ label }) => label).sort((a, b) => b.label.length - a.label.length)[0];
     if (!status) throw new Error("アプリの状態の表示が見つかりません");
     await device.longPress(status);
-    await device.tap(await device.waitForElement("「登録し直す」", (found) => findElements(found, "登録し直す")[0], 20_000));
+    const settings = await device.waitForElement("端末名", (found) => found.find(({ label }) => label.startsWith(NAME_PREFIX)), 20_000);
+    name = settings.label.slice(NAME_PREFIX.length).trim();
+    await device.tap(await device.waitForElement("「サポートする人を追加」", (found) =>
+      findElements(found, "サポートする人を追加")[0], 20_000));
   }
-  // 上から順に、ペアリングコードと端末名の入力欄
+  // 上から順に、ペアリングコードと端末名の入力欄。登録済みの場合は、端末名の入力欄を表示しない。
   const fields = async () => {
     const found = (await device.elements()).filter((element) => element.packageName === APP && isEditText(element))
       .sort((a, b) => a.bounds.top - b.bounds.top);
-    return found.length === 2 && { code: found[0]!, name: found[1]! };
+    return found.length === (registered ? 1 : 2) && { code: found[0]!, name: found[1] };
   };
-  const input = () => waitFor("ペアリングコードと端末名の入力欄", { timeout: 20_000, signal }, fields);
+  const input = () => waitFor(registered ? "ペアリングコードの入力欄" : "ペアリングコードと端末名の入力欄", { timeout: 20_000, signal }, fields);
 
   const code = await viewer.issuePairingCode();
   await device.tap((await input()).code);
   await device.type(code);
   await device.hideKeyboard();
-  await device.tap((await input()).name);
-  const typed = (await device.info()).name.replace(/[^A-Za-z0-9]+/g, "-");
-  await device.type(typed);
-  await device.hideKeyboard();
+  const typed = registered ? name : (await device.info()).name.replace(/[^A-Za-z0-9]+/g, "-");
+  if (!registered) {
+    await device.tap((await input()).name!);
+    await device.type(typed);
+    await device.hideKeyboard();
+  }
   const entered = await input();
   if (entered.code.label.replace(/\D/g, "") !== code) throw new Error("ペアリングコードを正しく入力できませんでした");
   // 日本語のキーボードでは、入力した文字がかなに変換される場合があるため、表示された文字を端末名とする。
-  const name = entered.name.label.trim();
+  if (entered.name) name = entered.name.label.trim();
   if (!name) throw new Error("端末名を入力できませんでした");
-  await device.tap(await device.waitForElement("「登録する」", (found) =>
-    findElements(found, "登録する").find(({ enabled }) => enabled), 20_000));
+  const submit = registered ? "追加する" : "登録する";
+  await device.tap(await device.waitForElement(`「${submit}」`, (found) =>
+    findElements(found, submit).find(({ enabled }) => enabled), 20_000));
   const { message, devices } = await viewer.waitForPairing();
   if (!message.includes(`「${name}」`) || !devices.includes(name)) {
     throw new Error(`閲覧ページに、入力した端末名が表示されません: 入力 ${name}、表示 ${message}`);
   }
   await waitFor("アプリの登録の画面が閉じること", { timeout: 20_000, signal }, async () => !(await device.elements()).some(isEditText));
   return success(
+    ...(registered ? ["登録済みの端末で「サポートする人を追加」を使用した"] : []),
     `閲覧ページの一覧に「${name}」が表示された`,
     ...(name === typed ? [] : [`端末名は、adb で入力した「${typed}」と異なる。端末のキーボードによる変換、または入力の遅れが考えられる`]),
   );

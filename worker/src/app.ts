@@ -1,8 +1,8 @@
 import { MAX_NAME_LENGTH } from "@oya-sapo/protocol";
 import type { AuthResult } from "./access.ts";
+import { DEVICE_HEADER, VIEWER_HEADER } from "./call-room.ts";
 import { readDeviceToken } from "./credentials.ts";
-import type { Env } from "./env.ts";
-import { VIEWER_HEADER } from "./family-hub.ts";
+import { REGISTRY_NAME, type Env } from "./env.ts";
 import { errorName, log } from "./log.ts";
 
 export type AuthenticateViewer = (request: Request, env: Env) => Promise<AuthResult>;
@@ -16,8 +16,18 @@ const failure = (status: number, error: string) => json({ error }, status);
 const notFound = () => failure(404, "not_found");
 const methodNotAllowed = () => failure(405, "method_not_allowed");
 
-/** 初版は1家族だけを想定し、固定の名前で生成する。 */
-const familyHub = (env: Env) => env.FAMILY_HUB.getByName("family");
+const upgradeRequired = () => new Response(null, { status: 426, headers: { ...HEADERS, Upgrade: "websocket" } });
+
+const registryOf = (env: Env) => env.REGISTRY.getByName(REGISTRY_NAME);
+
+/** 端末の CallRoom に WebSocket を接続する。クライアントのヘッダーは転送せず、認証した結果だけを渡す。 */
+const connectToRoom = (env: Env, deviceId: string, url: URL, header: string, value: string) =>
+  env.CALL_ROOM.getByName(deviceId).fetch(new Request(url, { headers: { Upgrade: "websocket", [header]: value } }));
+
+const isWebSocketUpgrade = (request: Request) => request.headers.get("Upgrade")?.toLowerCase() === "websocket";
+
+const DEVICE_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const DEVICE_PATH = new RegExp(`^/api/viewer/devices/(${DEVICE_ID})(/share-codes)?$`);
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   if (Number(request.headers.get("Content-Length") ?? 0) > 4096) return {};
@@ -28,6 +38,9 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
     return {};
   }
 }
+
+const readCode = (value: unknown): string | null =>
+  typeof value === "string" && /^\d{8}$/.test(value) ? value : null;
 
 function readName(value: unknown): string | null {
   const name = typeof value === "string" ? value.trim() : "";
@@ -45,66 +58,78 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
     if ((isWebSocket || request.method !== "GET") && request.headers.get("Origin") !== url.origin) {
       return failure(403, "origin_not_allowed");
     }
-    const hub = familyHub(env);
+    const { email } = auth.viewer;
+    // 子の要求では、必ずメールアドレスを渡し、使用できる端末だけを対象にする。
+    const registry = registryOf(env);
 
     if (isWebSocket) {
-      const headers = new Headers({ Upgrade: request.headers.get("Upgrade") ?? "" });
-      headers.set(VIEWER_HEADER, auth.viewer.email);
-      return hub.fetch(new Request(url, { headers }));
+      if (!isWebSocketUpgrade(request)) return upgradeRequired();
+      const deviceId = url.searchParams.get("device") ?? "";
+      if (!(await registry.hasDevice(email, deviceId))) return notFound();
+      return connectToRoom(env, deviceId, url, VIEWER_HEADER, email);
     }
     if (url.pathname === "/api/viewer/pairing-codes") {
       if (request.method !== "POST") return methodNotAllowed();
-      return json(await hub.issuePairingCode(), 201);
+      return json(await registry.issuePairingCode(email), 201);
     }
     if (url.pathname === "/api/viewer/devices") {
-      if (request.method !== "GET") return methodNotAllowed();
-      return json({ devices: await hub.listDevices() });
+      if (request.method === "GET") return json({ devices: await registry.listDevices(email) });
+      if (request.method !== "POST") return methodNotAllowed();
+      // 別の子が発行した共有のコードで、端末を追加する。
+      if (await isRateLimited(env.PAIR_RATE_LIMITER, `viewer:${email}`)) return failure(429, "rate_limited");
+      const code = readCode((await readJson(request)).code);
+      const device = code && (await registry.redeemShareCode(email, code));
+      return device ? json(device, 201) : failure(400, "invalid_code");
     }
-    const deviceId = /^\/api\/viewer\/devices\/([0-9a-f-]{36})$/.exec(url.pathname)?.[1];
-    if (deviceId) {
-      if (request.method === "PATCH") {
-        const name = readName((await readJson(request)).name);
-        if (!name) return failure(400, "invalid_name");
-        return (await hub.renameDevice(deviceId, name)) ? json({ id: deviceId, name }) : notFound();
-      }
-      if (request.method === "DELETE") {
-        return (await hub.revokeDevice(deviceId)) ? json({ id: deviceId }) : notFound();
-      }
-      return methodNotAllowed();
+    const [, deviceId, isShareCodes] = DEVICE_PATH.exec(url.pathname) ?? [];
+    if (!deviceId) return notFound();
+    if (isShareCodes) {
+      if (request.method !== "POST") return methodNotAllowed();
+      const issued = await registry.issueShareCode(email, deviceId);
+      return issued ? json(issued, 201) : notFound();
     }
-    return notFound();
+    if (request.method === "PATCH") {
+      const name = readName((await readJson(request)).name);
+      if (!name) return failure(400, "invalid_name");
+      return (await registry.renameDevice(email, deviceId, name)) ? json({ id: deviceId, name }) : notFound();
+    }
+    if (request.method === "DELETE") {
+      const removed = await registry.removeDevice(email, deviceId);
+      if (!removed) return notFound();
+      await env.CALL_ROOM.getByName(deviceId).removeViewer(email, removed.deviceDeleted);
+      return json({ id: deviceId });
+    }
+    return methodNotAllowed();
   }
 
-  /** 接続元の IP アドレスごとに、要求の回数を制限する。 */
-  async function isRateLimited(limiter: RateLimit, request: Request): Promise<boolean> {
-    const { success } = await limiter.limit({ key: request.headers.get("CF-Connecting-IP") ?? "unknown" });
-    return !success;
+  async function isRateLimited(limiter: RateLimit, key: string): Promise<boolean> {
+    return !(await limiter.limit({ key })).success;
   }
 
   async function handleDevice(request: Request, env: Env, url: URL): Promise<Response> {
+    // 認証していない要求の回数を、接続元の IP アドレスごとに制限する。
+    const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
     if (url.pathname === "/api/device/pair") {
       if (request.method !== "POST") return methodNotAllowed();
-      if (await isRateLimited(env.PAIR_RATE_LIMITER, request)) return failure(429, "rate_limited");
+      if (await isRateLimited(env.PAIR_RATE_LIMITER, ip)) return failure(429, "rate_limited");
       const body = await readJson(request);
       const name = readName(body.name);
       if (!name) return failure(400, "invalid_name");
-      if (typeof body.code !== "string" || !/^\d{8}$/.test(body.code)) return failure(400, "invalid_code");
-      const paired = await familyHub(env).pairDevice(body.code, name);
+      const code = readCode(body.code);
+      if (!code) return failure(400, "invalid_code");
+      // 登録済みの端末がトークンを送信した場合は、使用できる子を追加する。
+      const paired = await registryOf(env).redeemPairingCode(code, name, readDeviceToken(request));
       return paired ? json(paired, 201) : failure(403, "invalid_code");
     }
     if (url.pathname === "/api/device/ws") {
       // 認証していない要求で Durable Object の利用枠を消費しないように、転送する前に形式と回数を確認する。
-      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-        return new Response(null, { status: 426, headers: { ...HEADERS, Upgrade: "websocket" } });
-      }
-      if (!readDeviceToken(request)) return failure(401, "invalid_token");
-      if (await isRateLimited(env.DEVICE_RATE_LIMITER, request)) return failure(429, "rate_limited");
-      // 端末トークンは Durable Object が検証する。転送するヘッダーは必要なものだけに限定する。
-      const headers = new Headers({
-        Upgrade: request.headers.get("Upgrade") ?? "",
-        Authorization: request.headers.get("Authorization") ?? "",
-      });
-      return familyHub(env).fetch(new Request(url, { headers }));
+      if (!isWebSocketUpgrade(request)) return upgradeRequired();
+      const token = readDeviceToken(request);
+      if (!token) return failure(401, "invalid_token");
+      if (await isRateLimited(env.DEVICE_RATE_LIMITER, ip)) return failure(429, "rate_limited");
+      const deviceId = await registryOf(env).connectDevice(token);
+      if (!deviceId) return failure(401, "invalid_token");
+      return connectToRoom(env, deviceId, url, DEVICE_HEADER, deviceId);
     }
     return notFound();
   }

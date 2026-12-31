@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openPages, pair, startStandby, test } from "./helpers.ts";
+import { openPages, pair, pairByApi, startStandby, test } from "./helpers.ts";
 
 test("端末名の変更と登録の解除", async ({ browser }) => {
   const { viewer, parent, errors, close } = await openPages(browser);
@@ -54,26 +54,30 @@ test("アプリをダウンロードする URL を、QR コードとリンクで
   await close();
 });
 
-test("別のページで待機すると、前のページの待機を解除する", async ({ context }) => {
-  const [first, second] = [await context.newPage(), await context.newPage()];
-  for (const page of [first, second]) {
-    await page.goto("/");
-    await startStandby(page);
-  }
+test("別のページで待機すると、前のページの待機を解除する", async ({ browser }) => {
+  const { viewer: first, parent, close } = await openPages(browser);
+  await pairByApi(first, parent);
+  await startStandby(first);
+  const second = await first.context().newPage();
+  await second.goto("/");
+  await startStandby(second);
   await expect(first.getByText("別のページで待機または通話を始めたため")).toBeVisible();
   await expect(first.getByRole("button", { name: "待機する" })).toBeEnabled();
   await expect(second.getByRole("heading", { name: "待機中" })).toBeVisible();
+  await close();
 });
 
-test("マイクが許可されない場合は、対処方法を表示する", async ({ page }) => {
+test("マイクが許可されない場合は、対処方法を表示する", async ({ browser }) => {
+  const { viewer: page, parent, close } = await openPages(browser);
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("", "NotAllowedError"));
   });
-  await page.goto("/");
+  await pairByApi(page, parent);
   await page.getByLabel("相手の端末に表示する名前").fill("太郎");
   await page.getByRole("button", { name: "待機する" }).click();
   await expect(page.getByText("マイクが許可されていません")).toBeVisible();
   await expect(page.getByRole("button", { name: "待機する" })).toBeEnabled();
+  await close();
 });
 
 test("ログインの有効期限が切れた場合は、再読み込みを案内する", async ({ page }) => {

@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { expectAudio, expectVideo, interceptSignaling, startStandby } from "../../web/e2e/helpers.ts";
+import { expectAudio, expectVideo, interceptSignaling, openViewerContext, startStandby } from "../../web/e2e/helpers.ts";
 import { Phone } from "./phone.ts";
 
 const test = base.extend<{ phone: Phone }>({
@@ -24,6 +24,8 @@ async function pair(page: Page, phone: Phone): Promise<void> {
   const code = await page.evaluate(async () =>
     ((await (await fetch("/api/viewer/pairing-codes", { method: "POST" })).json()) as { code: string }).code);
   expect(await phone.pair(code, "母のスマホ")).toMatchObject({ type: "paired" });
+  // 登録した端末を、待機する端末の選択肢に反映する。
+  await page.goto("/");
 }
 
 async function startCall(page: Page, phone: Phone): Promise<void> {
@@ -52,8 +54,8 @@ async function shareScreen(page: Page, phone: Phone): Promise<void> {
 }
 
 /** 親がアプリを開いて待っている場合は、待機を始めるとすぐに通話の画面に切り替わる。 */
-async function startStandbyWhilePhoneWaits(page: Page): Promise<void> {
-  await page.getByLabel("相手の端末に表示する名前").fill("太郎");
+async function startStandbyWhilePhoneWaits(page: Page, name = "太郎"): Promise<void> {
+  await page.getByLabel("相手の端末に表示する名前").fill(name);
   await page.getByRole("button", { name: "待機する" }).click();
 }
 
@@ -346,6 +348,40 @@ test("電話の通話中であることを子に表示し、電話が終了す�
   await expect(page.locator("#warnings")).not.toContainText("電話");
 });
 
+test("登録済みの端末で2人目のコードを入力すると、同じトークンのまま、2人目の子とも接続できる", async ({ page, browser, phone }) => {
+  await pair(page, phone);
+  phone.open();
+  await phone.expectState({ name: "Waiting" });
+  phone.clearHistory();
+
+  const context = await openViewerContext(browser, "hanako@example.com");
+  const second = await context.newPage();
+  await second.goto("/");
+  await second.getByRole("button", { name: "端末を追加" }).click();
+  const code = second.locator("#pairing-code");
+  await expect(code).toHaveText(/^\d{4} \d{4}$/);
+  expect(await phone.pair((await code.textContent())!.replace(" ", ""), "母のスマホ")).toMatchObject({ type: "paired", sameToken: true });
+  await expect(second.getByText("「母のスマホ」を登録しました。")).toBeVisible();
+  await second.getByRole("button", { name: "閉じる" }).click();
+  expect(phone.history).toEqual([]);
+
+  await startStandbyWhilePhoneWaits(second, "花子");
+  await phone.expectState({ name: "InCall", peerName: "花子", connected: true });
+  await expectTwoWayAudio(second, phone);
+  await second.getByRole("button", { name: "終了", exact: true }).click();
+  await phone.expectState({ name: "Waiting" });
+  await startStandbyWhilePhoneWaits(page);
+  await phone.expectState({ name: "InCall", peerName: "太郎", connected: true });
+  await expectTwoWayAudio(page, phone);
+
+  // 2人目の子が解除しても、1人目の子の通話は続く。
+  await second.getByRole("button", { name: "母のスマホの登録を解除" }).click();
+  await second.getByRole("button", { name: "登録を解除する" }).click();
+  await expect(second.getByText("登録済みの端末はありません")).toBeVisible();
+  await expectTwoWayAudio(page, phone);
+  await context.close();
+});
+
 test("登録を解除すると停止し、開き直しても接続しない", async ({ page, phone, request, baseURL }) => {
   await startCall(page, phone);
   const { devices } = (await (await request.get("/api/viewer/devices")).json()) as { devices: { id: string }[] };
@@ -355,4 +391,13 @@ test("登録を解除すると停止し、開き直しても接続しない", as
   await phone.relaunch();
   phone.open();
   await phone.expectState({ name: "Stopped", reason: "REVOKED" });
+
+  // 同じ操作で、新しい端末として登録できる。
+  await page.goto("/");
+  await expect(page.getByText("登録済みの端末はありません")).toBeVisible();
+  await pair(page, phone);
+  await phone.relaunch();
+  await startStandby(page);
+  phone.open();
+  await phone.expectInCall();
 });

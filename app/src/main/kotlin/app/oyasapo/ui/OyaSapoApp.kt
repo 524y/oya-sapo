@@ -65,7 +65,7 @@ private const val PAIRING_CODE_LENGTH = 8
  * @param missing 不足している設定
  * @param setupCompleted 初期設定の案内が完了している場合は true。
  * @param onOpenSetting 不足している設定に対応する、確認画面または設定画面を開く。
- * @param onPair ペアリングコードと端末名で登録する。成功した場合は null を返す。
+ * @param onPair ペアリングコードと端末名で、端末の登録またはサポートする人の追加を行う。成功した場合は null を返す。
  */
 @Composable
 fun OyaSapoApp(
@@ -98,6 +98,7 @@ fun OyaSapoApp(
             },
         )
         deviceName == null || screen == Screen.PAIRING -> PairingScreen(
+            deviceName = deviceName,
             onPair = { code, name -> onPair(code, name).also { if (it == null) screen = Screen.STATUS } },
             onClose = if (deviceName == null) null else ({ screen = Screen.STATUS }),
         )
@@ -105,7 +106,7 @@ fun OyaSapoApp(
             deviceName = deviceName,
             missing = missing,
             onOpenSetup = { screen = Screen.SETUP },
-            onPairAgain = { screen = Screen.PAIRING },
+            onAddViewer = { screen = Screen.PAIRING },
             onOpenLicenses = { screen = Screen.LICENSES },
             onClose = { screen = Screen.STATUS },
         )
@@ -169,19 +170,22 @@ private fun StatusScreen(
     }
 }
 
+/** @param deviceName 登録済みの端末名。登録済みの場合は、端末名の入力を省略し、サポートする人だけを追加する。 */
 @Composable
 private fun PairingScreen(
+    deviceName: String?,
     onPair: suspend (code: String, name: String) -> PairingResult.Failure?,
     onClose: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     var code by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(deviceName.orEmpty()) }
+    val registered = deviceName != null
     var submitting by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<PairingResult.Failure?>(null) }
 
-    FormScreen(stringResource(R.string.pairing_title)) {
-        Text(stringResource(R.string.pairing_description))
+    FormScreen(stringResource(if (registered) R.string.add_viewer_title else R.string.pairing_title)) {
+        Text(stringResource(if (registered) R.string.add_viewer_description else R.string.pairing_description))
         OutlinedTextField(
             value = code,
             onValueChange = { code = it },
@@ -190,13 +194,15 @@ private fun PairingScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
         )
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it.take(MAX_NAME_LENGTH) },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(stringResource(R.string.pairing_name)) },
-            singleLine = true,
-        )
+        if (!registered) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(MAX_NAME_LENGTH) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.pairing_name)) },
+                singleLine = true,
+            )
+        }
         failure?.let {
             Text(
                 text = stringResource(it.text),
@@ -216,7 +222,15 @@ private fun PairingScreen(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             enabled = !submitting && normalizePairingCode(code).length == PAIRING_CODE_LENGTH && name.isNotBlank(),
         ) {
-            Text(stringResource(if (submitting) R.string.pairing_submitting else R.string.pairing_submit))
+            Text(
+                stringResource(
+                    when {
+                        submitting -> R.string.pairing_submitting
+                        registered -> R.string.add_viewer_submit
+                        else -> R.string.pairing_submit
+                    },
+                ),
+            )
         }
         if (onClose != null) CloseButton(onClose)
     }
@@ -236,7 +250,7 @@ private fun SettingsScreen(
     deviceName: String,
     missing: Set<MissingItem>,
     onOpenSetup: () -> Unit,
-    onPairAgain: () -> Unit,
+    onAddViewer: () -> Unit,
     onOpenLicenses: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -249,8 +263,8 @@ private fun SettingsScreen(
         }
         Text(stringResource(R.string.settings_device_name, deviceName))
         Text(stringResource(R.string.settings_version, BuildConfig.VERSION_NAME))
-        Button(onClick = onPairAgain, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-            Text(stringResource(R.string.settings_pair_again))
+        Button(onClick = onAddViewer, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            Text(stringResource(R.string.add_viewer_title))
         }
         TextButton(onClick = onOpenLicenses, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Text(stringResource(R.string.licenses_title))

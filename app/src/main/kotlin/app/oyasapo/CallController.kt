@@ -54,6 +54,7 @@ class CallController(
     ).apply { setReferenceCounted(false) }
 
     private var session: CallSession? = null
+    private var registration: Registration? = null
 
     /** アプリの画面が表示されている場合は true。 */
     private var visible = false
@@ -109,13 +110,19 @@ class CallController(
         session?.end()
     }
 
-    /** 端末を登録する。成功した場合は null を返す。 */
+    /**
+     * コードを発行した子を、この端末を使用できる人に追加する。成功した場合は null を返す。
+     *
+     * 登録していない場合と、登録が解除されている場合は、新しい端末として登録する。
+     */
     suspend fun pair(code: String, name: String): PairingResult.Failure? {
         // 途中で画面が切り替わっても、サーバーが発行したトークンを保存する。
         return withContext(NonCancellable) {
-            when (val result = withContext(Dispatchers.IO) { server.pair(code, name) }) {
+            val current = registration
+            when (val result = withContext(Dispatchers.IO) { server.pair(code, name, current?.token) }) {
                 is PairingResult.Failure -> result
-                is PairingResult.Success -> {
+                // 同じ端末のまま、使用できる人だけが増えた。保存と再接続は必要ない。
+                is PairingResult.Success -> if (result.token == current?.token) null else {
                     val registration = Registration(name.trim(), result.token)
                     if (withContext(Dispatchers.IO) { store.save(registration) }) {
                         startSession(registration)
@@ -142,6 +149,7 @@ class CallController(
             onStateChange = { if (session === next) handleState(it) },
         )
         session = next
+        this.registration = registration
         mutableDeviceName.value = registration.deviceName
         next.setMissing(missing.value)
         if (visible) next.setVisible(true)

@@ -32,7 +32,7 @@ describe("本番の成果物", () => {
 
   it("開発用の認証の省略を含まない", () => {
     // 開発用の成果物で検出できることを確認してから、本番の成果物を検査する。
-    for (const marker of ["oya-sapo-dev-auth", "taro@example.com"]) {
+    for (const marker of ["oya-sapo-dev-auth", "oya-sapo-dev-viewer", "taro@example.com"]) {
       expect(development).toContain(marker);
       expect(production).not.toContain(marker);
     }

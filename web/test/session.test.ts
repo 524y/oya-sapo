@@ -32,14 +32,14 @@ class FakeWebSocket {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: ((event: { code: number }) => void) | null = null;
-  constructor() { FakeWebSocket.instances.push(this); }
+  constructor(readonly url: string | URL) { FakeWebSocket.instances.push(this); }
   send(data: string) {
     if (data === "ping") setTimeout(() => this.onmessage?.({ data: "pong" }), 10);
     else this.sent.push(JSON.parse(data));
   }
   close() { this.readyState = 3; }
   open() { this.readyState = 1; this.onopen?.(); }
-  drop() { this.readyState = 3; this.onclose?.({ code: 1006 }); }
+  drop(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }
   receive(message: object) { this.onmessage?.({ data: JSON.stringify({ v: 1, ...message }) }); }
 }
 const socket = () => FakeWebSocket.instances.at(-1)!;
@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 async function startCall({ connected = true } = {}) {
-  await session.startStandby("太郎");
+  await session.startStandby("d-1", "太郎");
   socket().open();
   socket().receive({ type: "call.started", callId: "c-1", iceServers: [], peerName: "母のスマホ" });
   if (connected) currentRtc().setConnected(true);
@@ -161,11 +161,34 @@ describe("接続の時間制限", () => {
     vi.advanceTimersByTime(60_000);
     // 遅れて届いた終了の通知は、次の待機に影響しない。
     old.receive({ type: "call.ended", callId: "c-1", reason: "connection_lost" });
-    await session.startStandby("太郎");
+    await session.startStandby("d-1", "太郎");
     old.receive({ type: "call.ended", callId: "c-1", reason: "connection_lost" });
     socket().open();
     expect(session.current).toMatchObject({ phase: "standby", notice: null });
     expect(socket().sent.map((message) => message.type)).toEqual(["viewer.standby"]);
+  });
+});
+
+describe("端末の登録の解除", () => {
+  it("待機中に解除されると、待機を終了してマイクを停止し、再接続しない", async () => {
+    await session.startStandby("d-1", "太郎");
+    expect(String(socket().url)).toBe("wss://example.com/api/viewer/ws?device=d-1");
+    socket().open();
+    socket().drop(4403);
+    expect(session.current).toMatchObject({ phase: "idle", notice: { type: "revoked" } });
+    expect(tracks[0]!.readyState).toBe("ended");
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it("切断中に解除を確認した場合は終了する。別の端末の確認の結果は無視する", async () => {
+    await startCall();
+    socket().drop();
+    session.handleRevoked("d-2");
+    expect(session.current.phase).toBe("call");
+    session.handleRevoked("d-1");
+    expect(session.current).toMatchObject({ phase: "idle", notice: { type: "revoked" } });
+    expect(currentRtc().closed).toBe(true);
   });
 });
 

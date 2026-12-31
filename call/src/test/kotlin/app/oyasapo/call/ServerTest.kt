@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -37,7 +38,7 @@ class ServerTest {
     @DisplayName("コードの空白を除去し、User-Agent を付けて登録を要求する")
     fun pairs() {
         respond(201, """{"deviceId":"d-1","token":"secret-token"}""")
-        val result = assertInstanceOf(PairingResult.Success::class.java, server.pair("1234 5678", " 母のスマホ "))
+        val result = assertInstanceOf(PairingResult.Success::class.java, server.pair("1234 5678", " 母のスマホ ", token = null))
         assertEquals("secret-token", result.token)
         assertFalse("secret-token" in result.toString())
 
@@ -45,6 +46,15 @@ class ServerTest {
         assertEquals("POST /api/device/pair", "${request.method} ${request.url.encodedPath}")
         assertEquals("oya-sapo-android/test", request.headers["User-Agent"])
         assertEquals("""{"code":"12345678","name":"母のスマホ"}""", request.body?.utf8())
+        assertNull(request.headers["Authorization"])
+    }
+
+    @Test
+    @DisplayName("登録済みの端末では、端末トークンを付けて要求する")
+    fun pairsWithToken() {
+        respond(201, """{"deviceId":"d-1","token":"secret-token"}""")
+        server.pair("12345678", "母のスマホ", token = "secret-token")
+        assertEquals("Bearer secret-token", web.takeRequest().headers["Authorization"])
     }
 
     @Test
@@ -61,10 +71,10 @@ class ServerTest {
         )
         for ((status, body, expected) in cases) {
             respond(status, body)
-            assertEquals(expected, server.pair("12345678", "端末"), "$status $body")
+            assertEquals(expected, server.pair("12345678", "端末", token = null), "$status $body")
         }
         web.close()
-        assertEquals(PairingResult.Failure.UNAVAILABLE, server.pair("12345678", "端末"))
+        assertEquals(PairingResult.Failure.UNAVAILABLE, server.pair("12345678", "端末", token = null))
     }
 
     @Test

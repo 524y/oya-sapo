@@ -3,7 +3,7 @@ import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:tes
 import { env as rawEnv, exports } from "cloudflare:workers";
 import { exportJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import type { Env } from "../src/env.ts";
+import { REGISTRY_NAME, type Env } from "../src/env.ts";
 
 export const env = rawEnv as unknown as Env;
 export const ORIGIN = "https://oya-sapo.example.workers.dev";
@@ -73,6 +73,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   await reset();
+  mainDevice = "";
 });
 
 // --- 要求 ---
@@ -90,22 +91,46 @@ export async function viewerRequest(
   return request(path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 }
 
-export function pair(code: string, name = "母のスマホ", ip = crypto.randomUUID()): Promise<Response> {
+/** token を指定した場合は、登録済みの端末から、使用できる子を追加する。 */
+export function pair(
+  code: string, name = "母のスマホ", { ip = crypto.randomUUID() as string, token = "" } = {},
+): Promise<Response> {
   return request("/api/device/pair", {
-    method: "POST", headers: { "CF-Connecting-IP": ip }, body: JSON.stringify({ code, name }),
+    method: "POST",
+    headers: { "CF-Connecting-IP": ip, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ code, name }),
   });
 }
 
-export async function issueCode(): Promise<string> {
-  const response = await viewerRequest("/api/viewer/pairing-codes", { method: "POST" });
+export async function issueCode(email = TARO): Promise<string> {
+  const response = await viewerRequest("/api/viewer/pairing-codes", { method: "POST", email });
   expect(response.status).toBe(201);
   return (await response.json<{ code: string }>()).code;
 }
 
-export async function pairDevice(name?: string): Promise<{ deviceId: string; token: string }> {
-  const response = await pair(await issueCode(), name);
+/** テストの中で最初に登録した端末。deviceId を省略した場合に使用する。 */
+let mainDevice = "";
+
+export async function pairDevice(name?: string, email = TARO): Promise<{ deviceId: string; token: string }> {
+  const response = await pair(await issueCode(email), name);
   expect(response.status).toBe(201);
-  return response.json();
+  const paired = await response.json<{ deviceId: string; token: string }>();
+  mainDevice ||= paired.deviceId;
+  return paired;
+}
+
+export async function issueShareCode(email = TARO, deviceId = mainDevice): Promise<string> {
+  const response = await viewerRequest(`/api/viewer/devices/${deviceId}/share-codes`, { method: "POST", email });
+  expect(response.status).toBe(201);
+  return (await response.json<{ code: string }>()).code;
+}
+
+export const redeemShareCode = (code: string, email = HANAKO) =>
+  viewerRequest("/api/viewer/devices", { method: "POST", body: { code }, email });
+
+/** 端末を別の子と共有する。 */
+export async function shareDevice(email = HANAKO, deviceId = mainDevice): Promise<void> {
+  expect((await redeemShareCode(await issueShareCode(TARO, deviceId), email)).status).toBe(201);
 }
 
 // --- WebSocket ---
@@ -162,15 +187,20 @@ export class TestSocket {
 /** 送信済みのメッセージが処理されるまで待つ。 */
 export async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) {
-    await hub().listDevices();
+    await registry().listDevices(TARO);
+    if (mainDevice) await room().fetch("https://room.invalid/");
     await scheduler.wait(5);
   }
 }
 
-export async function connectViewer(email = TARO): Promise<TestSocket> {
-  const response = await request("/api/viewer/ws", {
+export async function requestViewerSocket(email = TARO, deviceId = mainDevice): Promise<Response> {
+  return request(`/api/viewer/ws?device=${deviceId}`, {
     headers: { Upgrade: "websocket", Origin: ORIGIN, "Cf-Access-Jwt-Assertion": await signJwt({ email }) },
   });
+}
+
+export async function connectViewer(email = TARO, deviceId = mainDevice): Promise<TestSocket> {
+  const response = await requestViewerSocket(email, deviceId);
   expect(response.status).toBe(101);
   return new TestSocket(response.webSocket!);
 }
@@ -184,7 +214,8 @@ export async function connectDevice(token: string): Promise<TestSocket> {
   return new TestSocket(response.webSocket!);
 }
 
-export const hub = () => env.FAMILY_HUB.getByName("family");
+export const registry = () => env.REGISTRY.getByName(REGISTRY_NAME);
+export const room = (deviceId = mainDevice) => env.CALL_ROOM.getByName(deviceId);
 
 export interface ActiveCall {
   device: TestSocket;
@@ -217,15 +248,15 @@ export async function startCall({ connected = true } = {}): Promise<ActiveCall> 
 export async function advance(ms: number): Promise<void> {
   const target = Date.now() + ms;
   vi.useFakeTimers({ toFake: ["Date"], now: target });
-  for (;;) {
-    const alarm = await runInDurableObject(hub(), (_, state) => state.storage.getAlarm());
+  while (mainDevice) {
+    const alarm = await runInDurableObject(room(), (_, state) => state.storage.getAlarm());
     if (alarm === null || alarm > target) break;
     vi.setSystemTime(alarm);
-    await runDurableObjectAlarm(hub());
+    await runDurableObjectAlarm(room());
   }
   vi.setSystemTime(target);
 }
 
 export async function callRow(id: string): Promise<Record<string, unknown>> {
-  return runInDurableObject(hub(), (_, state) => state.storage.sql.exec("SELECT * FROM calls WHERE id = ?", id).one());
+  return runInDurableObject(room(), (_, state) => state.storage.sql.exec("SELECT * FROM calls WHERE id = ?", id).one());
 }
