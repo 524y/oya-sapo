@@ -1,0 +1,130 @@
+import { expect, type Browser, type Page } from "@playwright/test";
+import { expectInCall, newEmail, openPages, openViewerContext, pair, pairByApi, startStandby, test } from "./helpers.ts";
+
+/** 2人目の子の閲覧ページを開く。 */
+async function openSecondViewer(browser: Browser) {
+  const email = newEmail("hanako");
+  const context = await openViewerContext(browser, email);
+  const page = await context.newPage();
+  await page.goto("/");
+  return { page, email, close: () => context.close() };
+}
+
+/** 1人目の閲覧ページでコードを発行し、2人目の閲覧ページに入力する。 */
+async function share(from: Page, to: Page, name: string): Promise<void> {
+  await from.getByRole("button", { name: `${name}を共有` }).click();
+  const code = from.locator("#pairing-code");
+  await expect(code).toHaveText(/^\d{4} \d{4}$/);
+  await to.getByRole("button", { name: "共有コードを入力" }).click();
+  await to.getByLabel("共有コード(8桁)").fill((await code.textContent())!);
+  await to.getByRole("button", { name: "追加する" }).click();
+  await expect(to.getByRole("dialog")).toBeHidden();
+}
+
+test("コードで共有した端末に、2人目の子も接続できる。解除すると、解除した子だけが接続できなくなる", async ({ browser }) => {
+  const { viewer, parent, errors, close } = await openPages(browser);
+  const second = await openSecondViewer(browser);
+  await pair(viewer, parent, "母のスマホ");
+  await expect(second.page.getByText("登録済みの端末はありません")).toBeVisible();
+  await expect(second.page.getByRole("button", { name: "待機する" })).toBeDisabled();
+
+  await share(viewer, second.page, "母のスマホ");
+  await expect(viewer.getByText(`${second.email} と共有しました。`)).toBeVisible();
+  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await expect(viewer.locator("#devices")).toContainText(`共有している人: ${second.email}`);
+  await expect(second.page.locator("#devices")).toContainText("共有している人: taro-");
+
+  await startStandby(second.page, "花子");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(second.page, parent);
+  await expect(parent.getByRole("status")).toHaveText("花子さんとつながっています");
+
+  // 1人目が解除しても、2人目の通話は続く。
+  await viewer.getByRole("button", { name: "母のスマホの登録を解除" }).click();
+  await expect(viewer.getByRole("dialog")).toContainText("共有しているほかの人は、引き続き接続できます。");
+  await viewer.getByRole("button", { name: "登録を解除する" }).click();
+  await expect(viewer.getByText("登録済みの端末はありません")).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "待機する" })).toBeDisabled();
+  await expectInCall(second.page, parent);
+  await second.page.getByRole("button", { name: "終了" }).click();
+  await expect(second.page.locator("#devices")).not.toContainText("共有している人");
+  expect(errors).toEqual([]);
+  await second.close();
+  await close();
+});
+
+test("誤った共有コードの場合は、入力画面を閉じずに理由を表示する", async ({ browser }) => {
+  const second = await openSecondViewer(browser);
+  await second.page.getByRole("button", { name: "共有コードを入力" }).click();
+  const input = second.page.getByLabel("共有コード(8桁)");
+  for (const code of ["1234", "0000 0000"]) {
+    await input.fill(code);
+    await second.page.getByRole("button", { name: "追加する" }).click();
+    await expect(second.page.getByRole("alert").filter({ hasText: "コードが正しくないか、期限が切れています" })).toBeVisible();
+  }
+  await expect(input).toHaveValue("0000 0000");
+  await second.close();
+});
+
+test("登録済みの端末でコードを入力すると、2人目の子を追加し、同じ端末として使用できる", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const second = await openSecondViewer(browser);
+  await pair(viewer, parent, "母のスマホ");
+  await second.page.getByRole("button", { name: "端末を追加" }).click();
+  const code = second.page.locator("#pairing-code");
+  await expect(code).toHaveText(/^\d{4} \d{4}$/);
+  await parent.getByLabel("ペアリングコード").fill((await code.textContent())!);
+  await parent.getByRole("button", { name: "登録する" }).click();
+  await expect(second.page.getByText("「母のスマホ」を登録しました。")).toBeVisible();
+  await second.page.getByRole("button", { name: "閉じる" }).click();
+
+  // どちらの子とも、親の操作なしで接続できる。
+  await startStandby(second.page, "花子");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(second.page, parent);
+  await second.page.getByRole("button", { name: "終了" }).click();
+  await viewer.getByLabel("相手の端末に表示する名前").fill("太郎");
+  await viewer.getByRole("button", { name: "待機する" }).click();
+  await expectInCall(viewer, parent);
+  await expect(parent.getByRole("status")).toHaveText("太郎さんとつながっています");
+  await second.close();
+  await close();
+});
+
+test("待機する端末を選択でき、次に開いたときも同じ端末を選択する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  const otherParent = await (await browser.newContext()).newPage();
+  await pairByApi(viewer, parent, "母のスマホ");
+  await pair(viewer, otherParent, "父のタブレット");
+  const select = viewer.getByLabel("サポートする端末");
+  const selected = select.locator("option:checked");
+  // 追加した端末を選択した状態にする。
+  await expect(selected).toHaveText("父のタブレット");
+  await select.selectOption("母のスマホ");
+  await startStandby(viewer);
+  await expect(viewer.locator("#standby")).toContainText("「母のスマホ」でアプリを開くと");
+
+  // 選択していない端末とは接続しない。
+  await otherParent.getByRole("button", { name: "アプリを開く" }).click();
+  await expect(otherParent.getByRole("status")).toHaveText("ご家族の準備を待っています");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(viewer, parent);
+  await viewer.getByRole("button", { name: "終了" }).click();
+  await viewer.reload();
+  await expect(selected).toHaveText("母のスマホ");
+  await otherParent.context().close();
+  await close();
+});
+
+test("待機中に別のページで登録を解除すると、待機を終了して理由を表示する", async ({ browser }) => {
+  const { viewer, parent, close } = await openPages(browser);
+  await pairByApi(viewer, parent, "母のスマホ");
+  await startStandby(viewer);
+  const other = await viewer.context().newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "母のスマホの登録を解除" }).click();
+  await other.getByRole("button", { name: "登録を解除する" }).click();
+  await expect(viewer.getByText("端末の登録が解除されたため、待機を終了しました。")).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "待機する" })).toBeDisabled();
+  await close();
+});

@@ -196,8 +196,11 @@ async function setScreen(sharing: boolean): Promise<void> {
 
 byId("pair-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  // 登録済みの場合はトークンを送信し、この端末を使用できる子を追加する。
+  const token = localStorage.getItem(TOKEN_KEY);
   const response = await fetch("/api/device/pair", {
     method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: JSON.stringify({
       code: byId<HTMLInputElement>("code").value.replaceAll(/\D/g, ""),
       name: byId<HTMLInputElement>("name").value,

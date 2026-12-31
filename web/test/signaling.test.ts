@@ -16,7 +16,7 @@ class FakeWebSocket {
   drop(code = 1006) { this.readyState = 3; this.onclose?.({ code }); }
 }
 const sockets = FakeWebSocket.instances;
-const handlers = { onOpen: vi.fn(), onMessage: vi.fn(), onDown: vi.fn(), onReplaced: vi.fn() };
+const handlers = { onOpen: vi.fn(), onMessage: vi.fn(), onDown: vi.fn(), onReplaced: vi.fn(), onRevoked: vi.fn() };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -118,6 +118,17 @@ it("別のページに置き換えられた場合は再接続しない", () => {
   sockets[0]!.drop(4001);
   vi.advanceTimersByTime(60_000);
   expect(handlers.onReplaced).toHaveBeenCalledOnce();
+  expect(handlers.onDown).not.toHaveBeenCalled();
+  expect(sockets).toHaveLength(1);
+});
+
+it("端末の登録が解除された場合は再接続しない", () => {
+  new Signaling("wss://example.com", handlers);
+  sockets[0]!.open();
+  sockets[0]!.drop(4403);
+  vi.advanceTimersByTime(60_000);
+  expect(handlers.onRevoked).toHaveBeenCalledOnce();
+  expect(handlers.onReplaced).not.toHaveBeenCalled();
   expect(handlers.onDown).not.toHaveBeenCalled();
   expect(sockets).toHaveLength(1);
 });

@@ -45,6 +45,7 @@ export function missingWarnings(missing: readonly MissingItem[]): string[] {
 export function noticeLabel(notice: Notice): string {
   if (notice.type === "ended") return END_LABELS[notice.reason];
   if (notice.type === "replaced") return "別のページで待機または通話を始めたため、このページの待機を解除しました。";
+  if (notice.type === "revoked") return "端末の登録が解除されたため、待機を終了しました。";
   if (notice.name === "NotAllowedError") {
     return "マイクが許可されていません。ブラウザの設定でこのページのマイクを許可してから、もう一度「待機する」を押してください。";
   }

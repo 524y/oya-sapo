@@ -27,6 +27,8 @@
         <h2 id="ready-title">サポートを始める</h2>
         <p>「待機する」を押してから、電話などで、相手に端末のアプリを開いてもらってください。</p>
         <form id="standby-form">
+          <label for="standby-device">サポートする端末</label>
+          <select id="standby-device" disabled></select>
           <label for="display-name">相手の端末に表示する名前</label>
           <input id="display-name" maxlength="40" autocomplete="name" placeholder="例: 太郎" required />
           <button type="submit" id="start-standby" class="primary large">待機する</button>
@@ -37,7 +39,7 @@
       <section id="standby" class="card standby" aria-labelledby="standby-title" hidden>
         <h2 id="standby-title"><span class="pulse" aria-hidden="true"></span><span id="standby-status">待機中</span></h2>
         <p id="standby-warning" class="message warning" role="alert" hidden></p>
-        <p>相手がアプリを開くと、自動で通話が始まります。このページを開いたままお待ちください。</p>
+        <p>「<span id="standby-device-name"></span>」でアプリを開くと、自動で通話が始まります。このページを開いたままお待ちください。</p>
         <button type="button" id="stop-standby" class="large">待機を解除する</button>
       </section>
 
@@ -46,6 +48,7 @@
           <h2 id="devices-title">登録済みの端末</h2>
           <div class="actions">
             <button type="button" id="show-download">アプリの QR コード</button>
+            <button type="button" id="enter-share-code">共有コードを入力</button>
             <button type="button" id="add-device">端末を追加</button>
           </div>
         </div>
@@ -93,7 +96,7 @@
     <dialog id="pairing-dialog" aria-labelledby="pairing-title">
       <h2 id="pairing-title">端末を追加</h2>
       <div id="pairing-waiting">
-        <p>追加する端末でアプリを開き、次のペアリングコードと端末名を入力してください。</p>
+        <p id="pairing-description"></p>
         <p id="pairing-code" class="code"></p>
         <p id="pairing-status" class="hint" role="status"></p>
       </div>
@@ -102,6 +105,20 @@
         <button type="button" id="pairing-renew" hidden>新しいコードを発行する</button>
         <button type="button" id="pairing-close" class="primary">閉じる</button>
       </div>
+    </dialog>
+
+    <dialog id="redeem-dialog" aria-labelledby="redeem-title">
+      <form id="redeem-form">
+        <h2 id="redeem-title">共有された端末を追加</h2>
+        <p>端末を使用している人の閲覧ページで、端末の「共有」を押すと表示されるコードを入力してください。</p>
+        <label for="redeem-code">共有コード(8桁)</label>
+        <input id="redeem-code" inputmode="numeric" autocomplete="off" required />
+        <p id="redeem-error" class="message warning" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" data-close>キャンセル</button>
+          <button type="submit" class="primary">追加する</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="download-dialog" aria-labelledby="download-title">
@@ -129,7 +146,7 @@
 
     <dialog id="revoke-dialog" aria-labelledby="revoke-title">
       <h2 id="revoke-title">端末の登録を解除しますか</h2>
-      <p>「<span id="revoke-name"></span>」から接続できなくなります。もう一度使用するには、端末でペアリングコードの入力が必要です。</p>
+      <p>「<span id="revoke-name"></span>」と接続できなくなります。<span id="revoke-detail"></span></p>
       <div class="dialog-actions">
         <button type="button" data-close>キャンセル</button>
         <button type="button" id="revoke-confirm" class="danger">登録を解除する</button>

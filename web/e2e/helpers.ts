@@ -1,13 +1,23 @@
 import { expect, test as base, type Browser, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
 
-/** サーバーは1家族(1通話)だけを扱うため、並列に実行するテストごとに別のサーバーへ接続する。 */
+/** 並列に実行するテストごとに、別のサーバーへ接続する。 */
 export const test = base.extend({
   baseURL: async ({}, use, { parallelIndex }) => use(`http://localhost:${8787 + parallelIndex}`),
 });
 
+/** 指定したメールアドレスの子として操作するブラウザコンテキストを開く(worker/dev/index.ts を参照)。 */
+export async function openViewerContext(browser: Browser, email: string, options = {}): Promise<BrowserContext> {
+  const context = await browser.newContext(options);
+  await context.addCookies([{ name: "oya-sapo-dev-viewer", value: email, domain: "localhost", path: "/" }]);
+  return context;
+}
+
+/** テストごとに異なる子のメールアドレス。ほかのテストの端末を、一覧に含めないために使用する。 */
+export const newEmail = (name = "taro") => `${name}-${crypto.randomUUID().slice(0, 8)}@example.com`;
+
 /** 子と親は別の端末のため、別のブラウザコンテキストで開く。 */
 export async function openPages(browser: Browser, viewerOptions = {}) {
-  const viewerContext = await browser.newContext(viewerOptions);
+  const viewerContext = await openViewerContext(browser, newEmail(), viewerOptions);
   const parentContext = await browser.newContext();
   const viewer = await viewerContext.newPage();
   const parent = await parentContext.newPage();
@@ -32,6 +42,8 @@ export async function pairByApi(viewer: Page, parent: Page, name = "端末"): Pr
   await parent.getByLabel("端末名").fill(name);
   await parent.getByRole("button", { name: "登録する" }).click();
   await expect(parent.getByRole("status")).toHaveText("登録しました");
+  // 登録した端末を、待機する端末の選択肢に反映する。
+  await viewer.goto("/");
 }
 
 export async function pair(viewer: Page, parent: Page, name: string): Promise<void> {
@@ -144,7 +156,7 @@ export async function interceptSignaling(viewer: Page) {
     /** disconnect で残した、サーバー側の古い接続 */
     staleServer: null as WebSocketRoute | null,
   };
-  await viewer.routeWebSocket("**/api/viewer/ws", (route) => {
+  await viewer.routeWebSocket("**/api/viewer/ws?*", (route) => {
     if (control.blocked) {
       void route.close({ code: 1011 });
       return;

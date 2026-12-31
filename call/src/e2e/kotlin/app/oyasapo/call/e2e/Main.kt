@@ -120,12 +120,15 @@ fun main(args: Array<String>) {
         val command = line.split(" ")
         loop.post {
             when (command[0]) {
-                "pair" -> when (val result = server.pair(command[1], command.drop(2).joinToString(" "))) {
-                    is PairingResult.Success -> {
-                        tokenFile.writeText(result.token)
-                        output("paired")
+                "pair" -> {
+                    val current = if (tokenFile.exists()) tokenFile.readText() else null
+                    when (val result = server.pair(command[1], command.drop(2).joinToString(" "), current)) {
+                        is PairingResult.Success -> {
+                            tokenFile.writeText(result.token)
+                            output("paired") { put("sameToken", result.token == current) }
+                        }
+                        is PairingResult.Failure -> output("pairing_failed") { put("reason", result.name) }
                     }
-                    is PairingResult.Failure -> output("pairing_failed") { put("reason", result.name) }
                 }
                 "open" -> open()
                 "hide" -> session!!.setVisible(false)

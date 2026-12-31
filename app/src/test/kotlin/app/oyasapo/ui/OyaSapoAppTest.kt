@@ -329,13 +329,14 @@ class OyaSapoAppTest {
     }
 
     @Test
-    fun pairsAgainFromSettings() {
+    fun addsViewerFromSettings() {
         show()
         longPress()
-        compose.onNodeWithText("登録し直す").performClick()
+        compose.onNodeWithText("サポートする人を追加").performScrollTo().performClick()
         compose.onNodeWithText("ペアリングコード").performTextInput("12345678")
-        compose.onNodeWithText("端末名(例: 母のスマホ)").performTextInput("父のスマホ")
-        compose.onNodeWithText("登録する").performClick()
+        compose.onNodeWithText("端末名(例: 母のスマホ)").assertDoesNotExist()
+        compose.onNodeWithText("追加する").performClick()
         compose.onNodeWithText("太郎さんの準備を待っています").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("12345678" to "母のスマホ"), pairings) }
     }
 }

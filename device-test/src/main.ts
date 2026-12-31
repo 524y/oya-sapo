@@ -31,7 +31,8 @@ run のオプション
   --headless            ブラウザの画面を表示しない
   --real-mic            疑似マイクの代わりに、PC のマイクを使用する
   --grant-permissions   アプリの初期設定の項目を、設定画面を使用せずに adb で許可する(1-1 は未実行になる)
-  --re-pair             登録済みの端末でも 1-2 を実行し、現在の登録を上書きする
+  --device-name <名前>  閲覧ページで選択する端末名。閲覧ページに複数の端末を登録していて、1-2 を実行しない場合は必須
+  --re-pair             登録済みの端末でも 1-2 を実行し、「サポートする人を追加」でコードを入力する
   --minutes <分>        3-8 で共有を続ける時間(1〜55)。既定は 30`;
 
 async function tap(device: Device, query: string): Promise<void> {
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
       headless: { type: "boolean", default: false },
       "real-mic": { type: "boolean", default: false },
       "grant-permissions": { type: "boolean", default: false },
+      "device-name": { type: "string" },
       "re-pair": { type: "boolean", default: false },
       minutes: { type: "string", default: "30" },
       help: { type: "boolean", short: "h" },
@@ -84,6 +86,7 @@ async function main(): Promise<void> {
       const succeeded = await run(exec, serial, items, {
         url: options.url, browser: options.browser, headless: options.headless, realMic: options["real-mic"],
         grantPermissions: options["grant-permissions"], rePair: options["re-pair"], minutes,
+        deviceName: options["device-name"],
       });
       if (!succeeded) process.exitCode = 1;
       return;

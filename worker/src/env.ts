@@ -1,7 +1,13 @@
-import type { FamilyHub } from "./family-hub.ts";
+import type { CallRoom } from "./call-room.ts";
+import type { Registry } from "./registry.ts";
+
+/** Registry は、全体で1つだけ生成する。 */
+export const REGISTRY_NAME = "registry";
 
 export interface Env {
-  FAMILY_HUB: DurableObjectNamespace<FamilyHub>;
+  REGISTRY: DurableObjectNamespace<Registry>;
+  /** 名前は端末の ID とする。 */
+  CALL_ROOM: DurableObjectNamespace<CallRoom>;
   PAIR_RATE_LIMITER: RateLimit;
   DEVICE_RATE_LIMITER: RateLimit;
   /** 例: https://<チーム名>.cloudflareaccess.com */

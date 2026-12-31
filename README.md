@@ -32,6 +32,12 @@ npm run test:e2e    # Playwright によるブラウザのテスト
 
 `npm run dev` では、親役のテストページを `http://localhost:8787/test-page/parent` で開けます。閲覧ページとは別のブラウザプロファイルで開いてください。
 
+閲覧ページは、`taro@example.com` でログインした状態になります。端末の共有など、2人目の子の操作を確認する場合は、別のブラウザプロファイルで閲覧ページを開き、開発者ツールのコンソールで次の行を実行してから再読み込みします。
+
+```js
+document.cookie = "oya-sapo-dev-viewer=hanako@example.com; path=/";
+```
+
 Playwright のブラウザがない環境では、先に `npx playwright install chromium` を実行してください。
 
 ### 認証の省略

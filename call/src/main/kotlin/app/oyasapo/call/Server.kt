@@ -41,13 +41,19 @@ sealed interface PairingResult {
 class Server(url: String, private val userAgent: String, private val client: OkHttpClient) {
     private val base = url.toHttpUrl()
 
-    /** 端末を登録する。応答を受信するまで、呼び出し元のスレッドを停止する。 */
-    fun pair(code: String, name: String): PairingResult {
+    /**
+     * コードを発行した子を、この端末を使用できる人に追加する。応答を受信するまで、呼び出し元のスレッドを停止する。
+     *
+     * @param token 登録済みの端末のトークン。サーバーに登録が残っている場合は、同じトークンを返す。
+     *   登録していない場合と、登録が解除されている場合は、新しい端末として登録する。
+     */
+    fun pair(code: String, name: String, token: String?): PairingResult {
         val body = buildJsonObject {
             put("code", normalizePairingCode(code))
             put("name", name.trim())
         }
-        val request = request("api/device/pair").post(body.toString().toRequestBody(JSON)).build()
+        val request = request("api/device/pair").post(body.toString().toRequestBody(JSON))
+            .apply { if (token != null) authorize(token) }.build()
         return try {
             client.newCall(request).execute().use { response ->
                 val json = parseObject(response.body.string())
@@ -68,7 +74,9 @@ class Server(url: String, private val userAgent: String, private val client: OkH
     }
 
     fun openWebSocket(token: String, listener: WebSocketListener): WebSocket =
-        client.newWebSocket(request("api/device/ws").header("Authorization", "Bearer $token").build(), listener)
+        client.newWebSocket(request("api/device/ws").authorize(token).build(), listener)
+
+    private fun Request.Builder.authorize(token: String) = header("Authorization", "Bearer $token")
 
     private fun request(path: String) =
         Request.Builder().url(base.newBuilder().addPathSegments(path).build()).header("User-Agent", userAgent)

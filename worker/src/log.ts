@@ -8,6 +8,8 @@ interface LogFields {
   callId?: string;
   deviceId?: string;
   state?: string;
+  /** コードの用途。コード自体は含めない。 */
+  kind?: "pair" | "share";
   reason?: EndReason;
   status?: number;
   errorName?: string;

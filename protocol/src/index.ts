@@ -26,7 +26,10 @@ export const PONG = "pong";
  * 受信した側は再接続しない。
  */
 export const CLOSE_REPLACED = 4001;
-/** 端末の登録を解除した場合の終了コード。受信した側は再接続しない。 */
+/**
+ * 端末の登録を解除した場合の終了コード。受信した側は再接続しない。
+ * 端末を使用できなくなった子と、使用できる子がいなくなった端末に送信する。
+ */
 export const CLOSE_REVOKED = 4403;
 
 /** メッセージの作成元。device は親アプリ、viewer は子の閲覧ページ。 */
@@ -122,7 +125,7 @@ const definitions = {
     standby: bool,
     /** 待機中の子、または最後に待機した子の表示名。一度も待機していない場合は null。 */
     displayName: nullable(name),
-    /** 別の端末がサポート中の場合は true。 */
+    /** 常に false。端末ごとに独立して通話できるため使用しないが、以前の版の親アプリが必須とするため残す。 */
     busy: bool,
   }),
   /**

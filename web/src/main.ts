@@ -1,4 +1,4 @@
-import { listDevices, LoginRequiredError } from "./api.ts";
+import { listDevices, LoginRequiredError, type Device } from "./api.ts";
 import { initDevices, refreshDevices } from "./devices.ts";
 import { byId, setText } from "./dom.ts";
 import { initDownload } from "./download.ts";
@@ -6,12 +6,15 @@ import { callWarnings, formatDuration, MIC_LOST_WARNING, noticeLabel, screenLabe
 import { Session, type SessionState } from "./session.ts";
 
 const NAME_KEY = "oya-sapo.displayName";
+/** 前回待機した端末 */
+const DEVICE_KEY = "oya-sapo.deviceId";
 
 const home = byId("home");
 const callView = byId("call");
 const notice = byId("notice");
 const loginRequired = byId("login-required");
 const nameInput = byId<HTMLInputElement>("display-name");
+const deviceSelect = byId<HTMLSelectElement>("standby-device");
 const startButton = byId<HTMLButtonElement>("start-standby");
 const video = byId<HTMLVideoElement>("screen");
 const voice = byId<HTMLAudioElement>("voice");
@@ -30,10 +33,15 @@ const session = new Session({
     element.srcObject = new MediaStream([track]);
     void element.play().catch(() => {});
   },
-  onConnectFailed: () => {
-    listDevices().catch((error: unknown) => {
-      if (error instanceof LoginRequiredError) showLoginRequired();
-    });
+  onConnectFailed: (deviceId) => {
+    listDevices().then(
+      (devices) => {
+        if (!devices.some(({ id }) => id === deviceId)) session.handleRevoked(deviceId);
+      },
+      (error: unknown) => {
+        if (error instanceof LoginRequiredError) showLoginRequired();
+      },
+    );
   },
 });
 
@@ -51,7 +59,7 @@ function render(state: SessionState): void {
   callView.hidden = !inCall;
   byId("ready").hidden = phase === "standby";
   byId("standby").hidden = phase !== "standby";
-  startButton.disabled = phase !== "idle";
+  deviceSelect.disabled = startButton.disabled = phase !== "idle" || !deviceSelect.value;
   setText(startButton, phase === "starting" ? "マイクを準備しています" : "待機する");
   setText(byId("standby-status"), state.online ? "待機中" : "サーバーに接続しています");
   byId("standby-warning").hidden = !state.micLost;
@@ -117,13 +125,25 @@ function tick(): void {
   }
 }
 
+/** 選択中の端末、前回待機した端末、一覧の最初の端末の順に選択する。 */
+function renderDeviceOptions(devices: readonly Device[]): void {
+  const selected = [deviceSelect.value, localStorage.getItem(DEVICE_KEY)].find((id) => devices.some((d) => d.id === id));
+  const options = devices.map(({ id, name }) => new Option(name, id, false, id === selected));
+  deviceSelect.replaceChildren(...(options.length > 0 ? options : [new Option("端末が登録されていません", "")]));
+  setText(byId("standby-device-name"), deviceSelect.selectedOptions[0]!.text);
+  render(session.current);
+}
+
 nameInput.value = localStorage.getItem(NAME_KEY) ?? "";
 byId("standby-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const name = nameInput.value.trim();
-  if (!name) return;
+  const deviceId = deviceSelect.value;
+  if (!name || !deviceId) return;
   localStorage.setItem(NAME_KEY, name);
-  void session.startStandby(name);
+  localStorage.setItem(DEVICE_KEY, deviceId);
+  setText(byId("standby-device-name"), deviceSelect.selectedOptions[0]!.text);
+  void session.startStandby(deviceId, name);
 });
 byId("stop-standby").addEventListener("click", () => session.stopStandby());
 byId("end").addEventListener("click", () => session.endCall());
@@ -156,5 +176,10 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 setText(byId("standby-warning"), MIC_LOST_WARNING);
-initDevices({ onLoginRequired: showLoginRequired });
+initDevices({
+  onLoginRequired: showLoginRequired,
+  onChange: renderDeviceOptions,
+  // 待機中と通話中は、選択を変更しない。
+  onAdded: (id) => { if (session.current.phase === "idle") deviceSelect.value = id; },
+});
 initDownload();

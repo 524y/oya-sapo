@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createFetchHandler } from "../src/app.ts";
 import { authenticateWithAccess } from "../src/access.ts";
 import {
-  connectDevice, env, issueCode, ORIGIN, otherKeys, pairDevice, request, signJwt, TARO, TEAM, viewerRequest,
+  connectDevice, env, issueCode, ORIGIN, otherKeys, pairDevice, request, settle, signJwt, TARO, TEAM, TestSocket,
+  viewerRequest,
 } from "./helpers.ts";
 
 const withJwt = (jwt: string, extra: Record<string, string> = {}) =>
@@ -81,7 +82,8 @@ describe("Origin の検証", () => {
   const connect = async (origin: string | null) => {
     const headers = new Headers({ Upgrade: "websocket", "Cf-Access-Jwt-Assertion": await signJwt() });
     if (origin) headers.set("Origin", origin);
-    return request("/api/viewer/ws", { headers });
+    const { deviceId } = await pairDevice();
+    return request(`/api/viewer/ws?device=${deviceId}`, { headers });
   };
 
   it("同じ Origin の WebSocket を受け入れる", async () => {
@@ -125,6 +127,20 @@ describe("端末トークンの認証", () => {
     expect((await connect({ "X-Oya-Sapo-Viewer": TARO })).status).toBe(401);
   });
 
+  it("端末と子のヘッダーを付けて送信しても、認証した端末としてだけ接続する", async () => {
+    const [mine, other] = [await pairDevice("母のスマホ"), await pairDevice("父のタブレット")];
+    const response = await connect({
+      Authorization: `Bearer ${mine.token}`, "X-Oya-Sapo-Viewer": TARO, "X-Oya-Sapo-Device": other.deviceId,
+    });
+    const device = new TestSocket(response.webSocket!);
+    // 端末だけが受信するメッセージ
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+    device.send({ type: "device.status", missing: ["overlay"] });
+    await settle();
+    const { devices } = await (await viewerRequest("/api/viewer/devices")).json<{ devices: object[] }>();
+    expect(devices).toMatchObject([{ id: mine.deviceId, missing: ["overlay"] }, { id: other.deviceId, missing: null }]);
+  });
+
   it("失効した端末を拒否し、接続中の WebSocket を閉じる", async () => {
     const { deviceId, token } = await pairDevice();
     const device = await connectDevice(token);
@@ -152,7 +168,7 @@ describe("端末トークンの認証", () => {
     const getByName = vi.fn(() => { throw new Error("Durable Object に転送しました"); });
     const handle = createFetchHandler(authenticateWithAccess);
     const send = (headers: Record<string, string>) =>
-      handle(new Request(`${ORIGIN}/api/device/ws`, { headers }), { ...env, FAMILY_HUB: { getByName } } as never);
+      handle(new Request(`${ORIGIN}/api/device/ws`, { headers }), { ...env, REGISTRY: { getByName }, CALL_ROOM: { getByName } } as never);
     const valid = { Upgrade: "websocket", Authorization: `Bearer ${"A".repeat(43)}`, "CF-Connecting-IP": "192.0.2.3" };
     expect((await send({ Authorization: valid.Authorization })).status).toBe(426);
     expect((await send({ Upgrade: "websocket" })).status).toBe(401);

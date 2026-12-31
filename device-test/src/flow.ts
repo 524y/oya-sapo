@@ -14,7 +14,7 @@ export interface Context {
   signal: AbortSignal;
   /** 初期設定の項目を、adb で許可した。 */
   permissionsGranted: boolean;
-  /** 登録済みの端末を、登録し直す。 */
+  /** 登録済みの端末でも、「サポートする人を追加」でコードを入力する。 */
   rePair: boolean;
   /** 疑似マイクの代わりに、PC のマイクを使用する。 */
   realMic: boolean;

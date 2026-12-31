@@ -21,7 +21,7 @@ h1, h2, p { margin: 0; }
 h1, h2 { line-height: 1.4; text-wrap: balance; }
 h2 { font-size: 1.2rem; }
 
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 button {
   min-height: 44px;
   padding: 0.4rem 1rem;
@@ -37,7 +37,7 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 button.large { width: 100%; min-height: 56px; font-size: 1.1rem; }
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 label { font-weight: 600; font-size: 0.95rem; }
-input:not([type="range"]) {
+input:not([type="range"]), select {
   width: 100%;
   min-height: 44px;
   padding: 0.4rem 0.75rem;

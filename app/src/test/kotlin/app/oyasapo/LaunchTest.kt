@@ -121,13 +121,36 @@ class LaunchTest {
     /** Robolectric では Android Keystore を使用できないため、鍵の作成に失敗する。 */
     @Test
     fun reportsKeystoreFailure() {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(201).message("")
-                .body("""{"token":"token"}""".toResponseBody()).build()
-        }.build()
-        val controller = CallController(app, client)
+        val controller = CallController(app, clientReturning("token"))
         assertEquals(PairingResult.Failure.NOT_SAVED, runBlocking { controller.pair("12345678", "母のスマホ") })
         assertNull("登録済みとして扱わない", controller.deviceName.value)
+    }
+
+    private val authorizations = mutableListOf<String?>()
+
+    /** 登録の要求に対して、指定した端末トークンを返す。 */
+    private fun clientReturning(token: String) = OkHttpClient.Builder().addInterceptor { chain ->
+        authorizations += chain.request().header("Authorization")
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(201).message("")
+            .body("""{"token":"$token"}""".toResponseBody()).build()
+    }.build()
+
+    /** 同じトークンが返された場合は、端末に保存せずに成功とする。Robolectric では、保存すると失敗する。 */
+    @Test
+    fun addsViewerToRegisteredDevice() {
+        val controller = CallController(app, clientReturning("token"))
+        controller.startSession(Registration("母のスマホ", "token"))
+        assertNull(runBlocking { controller.pair("12345678", "母のスマホ") })
+        assertEquals(listOf<String?>("Bearer token"), authorizations)
+        assertEquals("母のスマホ", controller.deviceName.value)
+    }
+
+    /** サーバーで登録が解除されていた場合は、新しいトークンが返されるため、保存する。 */
+    @Test
+    fun registersAgainAfterRevocation() {
+        val controller = CallController(app, clientReturning("new-token"))
+        controller.startSession(Registration("母のスマホ", "token"))
+        assertEquals(PairingResult.Failure.NOT_SAVED, runBlocking { controller.pair("12345678", "母のスマホ") })
     }
 
     /** 画面共有中は、OS が「他のアプリの上に重ねて表示」を一時的に許可するため、不足の判定を更新しない。 */

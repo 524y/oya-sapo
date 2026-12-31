@@ -58,12 +58,16 @@
     <string name="pairing_unavailable">サーバーに接続できませんでした。インターネットの接続を確認して、もう一度押してください。</string>
     <string name="pairing_not_saved">登録の情報を、この端末に保存できませんでした。閲覧ページで新しいコードを発行して、もう一度登録してください。</string>
 
+    <!-- サポートする人の追加。登録済みの端末で、子が操作する。 -->
+    <string name="add_viewer_title">サポートする人を追加</string>
+    <string name="add_viewer_description">追加する人の閲覧ページで「端末を追加」を押すと表示される、8桁のコードを入力してください。これまでの人も、引き続きサポートできます。</string>
+    <string name="add_viewer_submit">追加する</string>
+
     <!-- 設定 -->
     <string name="settings_title">設定</string>
     <string name="settings_device_name">端末名: %1$s</string>
     <string name="settings_version">アプリのバージョン: %1$s</string>
     <string name="settings_open_setup">残っている設定を行う</string>
-    <string name="settings_pair_again">登録し直す</string>
     <string name="licenses_title">ライセンス</string>
     <string name="close">閉じる</string>
 
