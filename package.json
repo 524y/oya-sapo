@@ -4,6 +4,7 @@
   "type": "module",
   "engines": { "node": ">=22.19.0" },
   "workspaces": ["protocol", "worker", "web", "device-test"],
+  "overrides": { "miniflare": { "ws": "8.23.4" } },
   "scripts": {
     "build": "npm run build -w web",
     "deploy": "npm run deploy -w worker",
