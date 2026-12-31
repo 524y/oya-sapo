@@ -21,7 +21,7 @@ h1, h2, p { margin: 0; }
 h1, h2 { line-height: 1.4; text-wrap: balance; }
 h2 { font-size: 1.2rem; }
 
-button, input, select { font: inherit; color: inherit; }
+button, input { font: inherit; color: inherit; }
 button {
   min-height: 44px;
   padding: 0.4rem 1rem;
@@ -37,7 +37,7 @@ button.danger { border-color: var(--danger); background: var(--danger); color: v
 button.large { width: 100%; min-height: 56px; font-size: 1.1rem; }
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 label { font-weight: 600; font-size: 0.95rem; }
-input:not([type="range"]), select {
+input:not([type="range"]) {
   width: 100%;
   min-height: 44px;
   padding: 0.4rem 0.75rem;
@@ -71,8 +71,7 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .brand { display: flex; align-items: center; gap: 0.6rem; }
 .brand h1 { font-size: 1.1rem; letter-spacing: 0.02em; }
 .card { display: grid; gap: 1rem; padding: 1.25rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.card form { display: grid; gap: 0.5rem; }
-.card form button { margin-top: 0.5rem; }
+.field { display: grid; gap: 0.5rem; }
 .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .hint { color: var(--muted); font-size: 0.9rem; }
 .message { padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
