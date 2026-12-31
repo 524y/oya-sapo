@@ -25,11 +25,12 @@ export class CallRoom extends ProductionCallRoom {
 
 /** 別の子として操作する場合は、この名前の Cookie にメールアドレスを設定する。 */
 const VIEWER_COOKIE = "oya-sapo-dev-viewer";
+const LOGIN_DURATION = 24 * 60 * 60_000;
 
 const handle = createFetchHandler(async (request) => {
   const cookies = (request.headers.get("Cookie") ?? "").split(/;\s*/);
   const email = cookies.find((cookie) => cookie.startsWith(`${VIEWER_COOKIE}=`))?.slice(VIEWER_COOKIE.length + 1);
-  return { ok: true, viewer: { email: email || "taro@example.com" } };
+  return { ok: true, viewer: { email: email || "taro@example.com", expiresAt: Date.now() + LOGIN_DURATION } };
 });
 
 export default {

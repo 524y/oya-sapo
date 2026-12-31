@@ -387,11 +387,86 @@ describe("時間制限(Alarm)", () => {
     await viewer.expectNone("call.confirm");
   });
 
-  it("通話の終了後は Alarm を残さない", async () => {
+  it("通話の終了後は、子のログインの有効期限の Alarm だけを残す", async () => {
+    const getAlarm = () => runInDurableObject(room(), (_, state) => state.storage.getAlarm());
     const { device, viewer, callId } = await startCall();
+    expect(await getAlarm()).toBeLessThanOrEqual(Date.now() + 60 * MIN);
     viewer.send({ type: "call.end", callId });
     await device.next("call.ended");
-    expect(await runInDurableObject(room(), (_, state) => state.storage.getAlarm())).toBeNull();
+    expect(await getAlarm()).toBeGreaterThan(Date.now() + 23 * 60 * MIN);
+    viewer.close();
+    await settle();
+    await advance(24 * 60 * MIN);
+    expect(await getAlarm()).toBeNull();
+  });
+});
+
+describe("子のログインの有効期限", () => {
+  it("待機中に期限が切れると、接続を閉じて、待機していないことを親に通知する", async () => {
+    const { token, deviceId } = await pairDevice();
+    const viewer = await connectViewer(undefined, deviceId, { loginDuration: MIN });
+    viewer.send(standby());
+    await settle();
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: true });
+    await advance(50 * SEC);
+    expect(viewer.closeCode).toBeNull();
+    await advance(10 * SEC);
+    await vi.waitFor(() => expect(viewer.closeCode).toBe(4401));
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+  });
+
+  it("Alarm の実行が遅れた場合も、期限が切れた子とは通話を開始しない", async () => {
+    const { token, deviceId } = await pairDevice();
+    const viewer = await connectViewer(undefined, deviceId, { loginDuration: MIN });
+    viewer.send(standby());
+    await settle();
+    const device = await connectDevice(token);
+    await device.next("viewer.presence");
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + MIN });
+    device.send({ type: "call.start" });
+    expect(await device.next("error")).toMatchObject({ code: "viewer_unavailable" });
+    // 期限が切れた接続からは、待機を始められない。
+    viewer.send(standby());
+    await vi.waitFor(() => expect(viewer.closeCode).toBe(4401));
+    await viewer.expectNone("call.started");
+  });
+
+  it("通話中に期限が切れた場合は通話を継続し、次の通話は開始しない", async () => {
+    const { device, viewer, callId, token } = await startCall({ loginDuration: MIN });
+    await advance(2 * MIN);
+    viewer.send({ type: "screen.request", callId });
+    await device.next("screen.request");
+    expect(viewer.closeCode).toBeNull();
+    // 親がアプリを開き直した。
+    device.close();
+    const restarted = await connectDevice(token);
+    restarted.send({ type: "call.start" });
+    expect(await viewer.next("call.ended")).toMatchObject({ callId, reason: "device_restarted" });
+    await vi.waitFor(() => expect(viewer.closeCode).toBe(4401));
+    expect(await restarted.next("error")).toMatchObject({ code: "viewer_unavailable" });
+    // ログインし直した子とは、通話を開始できる。
+    const relogin = await connectViewer();
+    relogin.send(standby());
+    await vi.waitFor(() => expect(restarted.received.at(-1)).toMatchObject({ type: "viewer.presence", standby: true }));
+    restarted.send({ type: "call.start" });
+    await relogin.next("call.started");
+  });
+
+  it("期限を保存していない以前の版の接続は、親の端末が接続した時点で閉じる", async () => {
+    const { token } = await pairDevice();
+    const viewer = await connectViewer();
+    viewer.send(standby());
+    await settle();
+    await runInDurableObject(room(), (_, state) => {
+      const [ws] = state.getWebSockets("viewer");
+      const { expiresAt, ...info } = ws!.deserializeAttachment();
+      expect(expiresAt).toBeGreaterThan(Date.now());
+      ws!.serializeAttachment(info);
+    });
+    const device = await connectDevice(token);
+    expect(await device.next("viewer.presence")).toMatchObject({ standby: false });
+    await vi.waitFor(() => expect(viewer.closeCode).toBe(4401));
   });
 });
 

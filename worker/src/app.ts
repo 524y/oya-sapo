@@ -1,6 +1,6 @@
 import { MAX_NAME_LENGTH } from "@oya-sapo/protocol";
 import type { AuthResult } from "./access.ts";
-import { DEVICE_HEADER, VIEWER_HEADER } from "./call-room.ts";
+import { DEVICE_HEADER, VIEWER_EXPIRES_HEADER, VIEWER_HEADER } from "./call-room.ts";
 import { readDeviceToken } from "./credentials.ts";
 import { REGISTRY_NAME, type Env } from "./env.ts";
 import { errorName, log } from "./log.ts";
@@ -21,18 +21,30 @@ const upgradeRequired = () => new Response(null, { status: 426, headers: { ...HE
 const registryOf = (env: Env) => env.REGISTRY.getByName(REGISTRY_NAME);
 
 /** 端末の CallRoom に WebSocket を接続する。クライアントのヘッダーは転送せず、認証した結果だけを渡す。 */
-const connectToRoom = (env: Env, deviceId: string, url: URL, header: string, value: string) =>
-  env.CALL_ROOM.getByName(deviceId).fetch(new Request(url, { headers: { Upgrade: "websocket", [header]: value } }));
+const connectToRoom = (env: Env, deviceId: string, url: URL, headers: Record<string, string>) =>
+  env.CALL_ROOM.getByName(deviceId).fetch(new Request(url, { headers: { Upgrade: "websocket", ...headers } }));
 
 const isWebSocketUpgrade = (request: Request) => request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 
 const DEVICE_ID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const DEVICE_PATH = new RegExp(`^/api/viewer/devices/(${DEVICE_ID})(/share-codes)?$`);
+const DEVICE_PATH = new RegExp(`^/api/viewer/devices/(${DEVICE_ID})(/share-codes|/viewers/remove)?$`);
 
+/** 受け付ける要求の本文の上限(バイト) */
+const MAX_BODY_SIZE = 4096;
+
+/** 上限を超えた時点で受信を中止する。Content-Length は省略できるため、受信した大きさで判定する。 */
 async function readJson(request: Request): Promise<Record<string, unknown>> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > 4096) return {};
+  if (!request.body) return {};
   try {
-    const body: unknown = await request.json();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = "";
+    for await (const chunk of request.body as ReadableStream<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > MAX_BODY_SIZE) return {};
+      text += decoder.decode(chunk, { stream: true });
+    }
+    const body: unknown = JSON.parse(text + decoder.decode());
     return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   } catch {
     return {};
@@ -58,7 +70,7 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
     if ((isWebSocket || request.method !== "GET") && request.headers.get("Origin") !== url.origin) {
       return failure(403, "origin_not_allowed");
     }
-    const { email } = auth.viewer;
+    const { email, expiresAt } = auth.viewer;
     // 子の要求では、必ずメールアドレスを渡し、使用できる端末だけを対象にする。
     const registry = registryOf(env);
 
@@ -66,7 +78,7 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
       if (!isWebSocketUpgrade(request)) return upgradeRequired();
       const deviceId = url.searchParams.get("device") ?? "";
       if (!(await registry.hasDevice(email, deviceId))) return notFound();
-      return connectToRoom(env, deviceId, url, VIEWER_HEADER, email);
+      return connectToRoom(env, deviceId, url, { [VIEWER_HEADER]: email, [VIEWER_EXPIRES_HEADER]: String(expiresAt) });
     }
     if (url.pathname === "/api/viewer/pairing-codes") {
       if (request.method !== "POST") return methodNotAllowed();
@@ -81,9 +93,22 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
       const device = code && (await registry.redeemShareCode(email, code));
       return device ? json(device, 201) : failure(400, "invalid_code");
     }
-    const [, deviceId, isShareCodes] = DEVICE_PATH.exec(url.pathname) ?? [];
+    const [, deviceId, action] = DEVICE_PATH.exec(url.pathname) ?? [];
     if (!deviceId) return notFound();
-    if (isShareCodes) {
+    /** 登録を更新してから、対象の子の接続と通話を終了する。 */
+    const removeViewer = async (target: string) => {
+      const removed = await registry.removeViewer(email, deviceId, target);
+      if (!removed) return notFound();
+      await env.CALL_ROOM.getByName(deviceId).removeViewer(target, removed.deviceDeleted);
+      return json({ id: deviceId });
+    };
+    if (action === "/viewers/remove") {
+      if (request.method !== "POST") return methodNotAllowed();
+      // メールアドレスを URL に含めないように、本文で受け取る。
+      const target = (await readJson(request)).email;
+      return typeof target === "string" ? removeViewer(target) : failure(400, "invalid_email");
+    }
+    if (action === "/share-codes") {
       if (request.method !== "POST") return methodNotAllowed();
       const issued = await registry.issueShareCode(email, deviceId);
       return issued ? json(issued, 201) : notFound();
@@ -93,12 +118,7 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
       if (!name) return failure(400, "invalid_name");
       return (await registry.renameDevice(email, deviceId, name)) ? json({ id: deviceId, name }) : notFound();
     }
-    if (request.method === "DELETE") {
-      const removed = await registry.removeDevice(email, deviceId);
-      if (!removed) return notFound();
-      await env.CALL_ROOM.getByName(deviceId).removeViewer(email, removed.deviceDeleted);
-      return json({ id: deviceId });
-    }
+    if (request.method === "DELETE") return removeViewer(email);
     return methodNotAllowed();
   }
 
@@ -129,7 +149,7 @@ export function createFetchHandler(authenticateViewer: AuthenticateViewer) {
       if (await isRateLimited(env.DEVICE_RATE_LIMITER, ip)) return failure(429, "rate_limited");
       const deviceId = await registryOf(env).connectDevice(token);
       if (!deviceId) return failure(401, "invalid_token");
-      return connectToRoom(env, deviceId, url, DEVICE_HEADER, deviceId);
+      return connectToRoom(env, deviceId, url, { [DEVICE_HEADER]: deviceId });
     }
     return notFound();
   }

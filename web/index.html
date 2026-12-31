@@ -141,6 +141,16 @@
       </form>
     </dialog>
 
+    <dialog id="unshare-dialog" aria-labelledby="unshare-title">
+      <h2 id="unshare-title">共有を解除しますか</h2>
+      <p>「<span id="unshare-email"></span>」は、「<span id="unshare-name"></span>」と接続できなくなります。待機中または通話中の場合は、すぐに終了します。</p>
+      <p>もう一度共有するには、共有コードまたはペアリングコードの入力が必要です。</p>
+      <div class="dialog-actions">
+        <button type="button" data-close>キャンセル</button>
+        <button type="button" id="unshare-confirm" class="danger">共有を解除する</button>
+      </div>
+    </dialog>
+
     <dialog id="revoke-dialog" aria-labelledby="revoke-title">
       <h2 id="revoke-title">端末の登録を解除しますか</h2>
       <p>「<span id="revoke-name"></span>」と接続できなくなります。<span id="revoke-detail"></span></p>

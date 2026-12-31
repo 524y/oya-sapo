@@ -133,6 +133,19 @@ it("端末の登録が解除された場合は再接続しない", () => {
   expect(sockets).toHaveLength(1);
 });
 
+it("ログインの有効期限が切れた場合は、ログインを確認するために再接続する", () => {
+  const signaling = new Signaling("wss://example.com", handlers);
+  sockets[0]!.open();
+  sockets[0]!.drop(4401);
+  expect(handlers.onDown).toHaveBeenLastCalledWith(true);
+  vi.advanceTimersByTime(1_000);
+  expect(sockets).toHaveLength(2);
+  // ログインしていないため、Access が接続を拒否する。
+  sockets[1]!.drop(1006);
+  expect(handlers.onDown).toHaveBeenLastCalledWith(false);
+  signaling.stop();
+});
+
 it("定義にないメッセージを無視する", () => {
   const signaling = new Signaling("wss://example.com", handlers);
   sockets[0]!.open();

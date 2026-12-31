@@ -193,13 +193,14 @@ export class Registry extends DurableObject<Env> {
   }
 
   /**
-   * 子が端末を使用できないようにする。使用できる子がいなくなった場合は、端末の登録を削除する。
+   * target の子が端末を使用できないようにする。自分のほか、同じ端末を共有している子も指定できる。
+   * 使用できる子がいなくなった場合は、端末の登録を削除する。
    * 呼び出し元は、続けて CallRoom の removeViewer で接続と通話を終了する。
    */
-  removeDevice(email: string, deviceId: string): { deviceDeleted: boolean } | null {
-    if (!this.hasDevice(email, deviceId)) return null;
-    this.sql.exec("DELETE FROM device_viewers WHERE device_id = ? AND email = ?", deviceId, email);
-    this.sql.exec("DELETE FROM codes WHERE device_id = ? AND email = ?", deviceId, email);
+  removeViewer(email: string, deviceId: string, target: string): { deviceDeleted: boolean } | null {
+    if (!this.hasDevice(email, deviceId) || !this.hasDevice(target, deviceId)) return null;
+    this.sql.exec("DELETE FROM device_viewers WHERE device_id = ? AND email = ?", deviceId, target);
+    this.sql.exec("DELETE FROM codes WHERE device_id = ? AND email = ?", deviceId, target);
     log("viewer_removed", { deviceId });
     const { count } = this.sql
       .exec<{ count: number }>("SELECT COUNT(*) AS count FROM device_viewers WHERE device_id = ?", deviceId).one();

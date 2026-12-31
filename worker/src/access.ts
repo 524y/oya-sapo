@@ -4,6 +4,8 @@ import { errorName, log } from "./log.ts";
 
 export interface Viewer {
   email: string;
+  /** ログインの有効期限(Unix 時間、ミリ秒) */
+  expiresAt: number;
 }
 
 export type AuthResult =
@@ -43,7 +45,7 @@ export async function authenticateWithAccess(request: Request, env: Env): Promis
       requiredClaims: ["exp"],
     });
     if (typeof payload.email !== "string" || payload.email === "") return denied;
-    return { ok: true, viewer: { email: payload.email.toLowerCase() } };
+    return { ok: true, viewer: { email: payload.email.toLowerCase(), expiresAt: payload.exp! * 1000 } };
   } catch (error) {
     log("access_verification_failed", { errorName: errorName(error) });
     const isTokenError =

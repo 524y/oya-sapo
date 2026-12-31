@@ -91,6 +91,9 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 /* 幅が 360px の画面でも、ボタンを1行に収める。 */
 .actions button { flex: auto; padding-inline: 0.4rem; font-size: 0.9rem; }
+.shared { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.shared p { min-width: 0; }
+.shared button { flex: none; font-size: 0.9rem; }
 
 .call { display: grid; flex: 1; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 0; }
 .call-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; }

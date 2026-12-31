@@ -196,6 +196,27 @@ describe("API の経路", () => {
     expect((await viewerRequest("/api/viewer/ws")).status).toBe(426);
   });
 
+  it("本文が上限を超えた時点で、Content-Length がない場合も受信を中止する", async () => {
+    const send = (text: string, chunks = 1) => {
+      let sent = 0;
+      const body = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode(sent === 0 ? text : " ".repeat(1024)));
+          if (++sent === chunks) controller.close();
+        },
+      });
+      return request("/api/device/pair", {
+        method: "POST", body, headers: { "CF-Connecting-IP": crypto.randomUUID() },
+      }).then(async (response) => ({ sent, status: response.status, body: await response.json() }));
+    };
+    const text = JSON.stringify({ code: "12345678", name: "母のスマホ" });
+    // 上限以内の本文は、分割して届いた場合も受け付ける。
+    expect(await send(text, 3)).toEqual({ sent: 3, status: 403, body: { error: "invalid_code" } });
+    const rejected = await send(text, 1000);
+    expect(rejected).toMatchObject({ status: 400, body: { error: "invalid_name" } });
+    expect(rejected.sent).toBeLessThan(20);
+  });
+
   it("応答をキャッシュさせない", async () => {
     await issueCode();
     expect((await viewerRequest("/api/viewer/devices")).headers.get("Cache-Control")).toBe("no-store");

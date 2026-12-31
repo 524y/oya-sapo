@@ -53,6 +53,35 @@ test("コードで共有した端末に、2人目の子も接続できる。解�
   await close();
 });
 
+test("共有しているほかの人の共有を解除すると、その人の通話を終了し、一覧から端末を削除する", async ({ browser }) => {
+  const { viewer, parent, errors, close } = await openPages(browser);
+  const second = await openSecondViewer(browser);
+  await pairByApi(viewer, parent, "母のスマホ");
+  await share(viewer, second.page, "母のスマホ");
+  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await startStandby(second.page, "花子");
+  await parent.getByRole("button", { name: "アプリを開く" }).click();
+  await expectInCall(second.page, parent);
+
+  const unshare = viewer.getByRole("button", { name: `母のスマホと${second.email}の共有を解除` });
+  await unshare.click();
+  await expect(viewer.getByRole("dialog")).toContainText(`「${second.email}」は、「母のスマホ」と接続できなくなります。`);
+  await viewer.getByRole("button", { name: "キャンセル" }).click();
+  await expectInCall(second.page, parent);
+  await unshare.click();
+  await viewer.getByRole("button", { name: "共有を解除する" }).click();
+
+  await expect(second.page.getByText("端末の登録が解除されたため、終了しました。")).toBeVisible();
+  await expect(second.page.getByText("登録済みの端末はありません")).toBeVisible();
+  await expect(viewer.locator("#devices")).not.toContainText("共有している人");
+  // 解除を操作した人は、引き続き接続できる。
+  await startStandby(viewer);
+  await expectInCall(viewer, parent);
+  expect(errors).toEqual([]);
+  await second.close();
+  await close();
+});
+
 test("誤った共有コードの場合は、入力画面を閉じずに理由を表示する", async ({ browser }) => {
   const second = await openSecondViewer(browser);
   await second.page.getByRole("button", { name: "共有コードを入力" }).click();
