@@ -42,7 +42,7 @@ export async function pairByApi(viewer: Page, parent: Page, name = "端末"): Pr
   await parent.getByLabel("端末名").fill(name);
   await parent.getByRole("button", { name: "登録する" }).click();
   await expect(parent.getByRole("status")).toHaveText("登録しました");
-  // 登録した端末を、待機する端末の選択肢に反映する。
+  // 登録した端末を、一覧に反映する。
   await viewer.goto("/");
 }
 

@@ -24,7 +24,7 @@ async function pair(page: Page, phone: Phone): Promise<void> {
   const code = await page.evaluate(async () =>
     ((await (await fetch("/api/viewer/pairing-codes", { method: "POST" })).json()) as { code: string }).code);
   expect(await phone.pair(code, "母のスマホ")).toMatchObject({ type: "paired" });
-  // 登録した端末を、待機する端末の選択肢に反映する。
+  // 登録した端末を、一覧に反映する。
   await page.goto("/");
 }
 

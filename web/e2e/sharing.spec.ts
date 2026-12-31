@@ -26,7 +26,7 @@ test("コードで共有した端末に、2人目の子も接続できる。解�
   const second = await openSecondViewer(browser);
   await pair(viewer, parent, "母のスマホ");
   await expect(second.page.getByText("登録済みの端末はありません")).toBeVisible();
-  await expect(second.page.getByRole("button", { name: "待機する" })).toBeDisabled();
+  await expect(second.page.getByRole("button", { name: "待機する" })).toHaveCount(0);
 
   await share(viewer, second.page, "母のスマホ");
   await expect(viewer.getByText(`${second.email} と共有しました。`)).toBeVisible();
@@ -44,7 +44,7 @@ test("コードで共有した端末に、2人目の子も接続できる。解�
   await expect(viewer.getByRole("dialog")).toContainText("共有しているほかの人は、引き続き接続できます。");
   await viewer.getByRole("button", { name: "登録を解除する" }).click();
   await expect(viewer.getByText("登録済みの端末はありません")).toBeVisible();
-  await expect(viewer.getByRole("button", { name: "待機する" })).toBeDisabled();
+  await expect(viewer.getByRole("button", { name: "待機する" })).toHaveCount(0);
   await expectInCall(second.page, parent);
   await second.page.getByRole("button", { name: "終了" }).click();
   await expect(second.page.locator("#devices")).not.toContainText("共有している人");
@@ -91,27 +91,38 @@ test("登録済みの端末でコードを入力すると、2人目の子を追�
   await close();
 });
 
-test("待機する端末を選択でき、次に開いたときも同じ端末を選択する", async ({ browser }) => {
+test("端末ごとの「待機する」で、押した端末とだけ接続する", async ({ browser }) => {
   const { viewer, parent, close } = await openPages(browser);
   const otherParent = await (await browser.newContext()).newPage();
   await pairByApi(viewer, parent, "母のスマホ");
   await pair(viewer, otherParent, "父のタブレット");
-  const select = viewer.getByLabel("サポートする端末");
-  const selected = select.locator("option:checked");
-  // 追加した端末を選択した状態にする。
-  await expect(selected).toHaveText("父のタブレット");
-  await select.selectOption("母のスマホ");
-  await startStandby(viewer);
-  await expect(viewer.locator("#standby")).toContainText("「母のスマホ」でアプリを開くと");
+  const standby = viewer.getByRole("button", { name: "母のスマホで待機する" });
+  const otherStandby = viewer.getByRole("button", { name: "父のタブレットで待機する" });
 
-  // 選択していない端末とは接続しない。
+  // 名前が未入力の場合は、待機を始めずに入力欄へ移動する。
+  const name = viewer.getByLabel("相手の端末に表示する名前");
+  await name.fill(" ");
+  await standby.click();
+  await expect(name).toBeFocused();
+  await expect(standby).toBeEnabled();
+
+  await name.fill("太郎");
+  await standby.click();
+  await expect(viewer.locator("#standby")).toContainText("「母のスマホ」でアプリを開くと");
+  await expect(standby).toBeDisabled();
+  await expect(otherStandby).toBeDisabled();
+
+  // 待機していない端末とは接続しない。
   await otherParent.getByRole("button", { name: "アプリを開く" }).click();
   await expect(otherParent.getByRole("status")).toHaveText("ご家族の準備を待っています");
   await parent.getByRole("button", { name: "アプリを開く" }).click();
   await expectInCall(viewer, parent);
   await viewer.getByRole("button", { name: "終了" }).click();
+
+  // 名前は保存されているため、次に開いたときは「待機する」だけで始められる。
   await viewer.reload();
-  await expect(selected).toHaveText("母のスマホ");
+  await otherStandby.click();
+  await expectInCall(viewer, otherParent);
   await otherParent.context().close();
   await close();
 });
@@ -125,6 +136,6 @@ test("待機中に別のページで登録を解除すると、待機を終了�
   await other.getByRole("button", { name: "母のスマホの登録を解除" }).click();
   await other.getByRole("button", { name: "登録を解除する" }).click();
   await expect(viewer.getByText("端末の登録が解除されたため、待機を終了しました。")).toBeVisible();
-  await expect(viewer.getByRole("button", { name: "待機する" })).toBeDisabled();
+  await expect(viewer.getByRole("button", { name: "待機する" })).toHaveCount(0);
   await close();
 });

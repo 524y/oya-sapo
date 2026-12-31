@@ -25,14 +25,11 @@
 
       <section id="ready" class="card" aria-labelledby="ready-title">
         <h2 id="ready-title">サポートを始める</h2>
-        <p>「待機する」を押してから、電話などで、相手に端末のアプリを開いてもらってください。</p>
-        <form id="standby-form">
-          <label for="standby-device">サポートする端末</label>
-          <select id="standby-device" disabled></select>
+        <p>「登録済みの端末」で、サポートする端末の「待機する」を押してから、電話などで、相手にその端末のアプリを開いてもらってください。</p>
+        <div class="field">
           <label for="display-name">相手の端末に表示する名前</label>
           <input id="display-name" maxlength="40" autocomplete="name" placeholder="例: 太郎" required />
-          <button type="submit" id="start-standby" class="primary large">待機する</button>
-        </form>
+        </div>
         <p class="hint">ブラウザがマイクの使用を確認した場合は、許可してください。</p>
       </section>
 

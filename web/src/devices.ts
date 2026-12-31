@@ -38,8 +38,8 @@ const revoke = {
 interface Handlers {
   onLoginRequired(): void;
   onChange(devices: readonly Device[]): void;
-  /** このページの操作で、端末を使用できるようになった場合に呼び出す。 */
-  onAdded(id: string): void;
+  /** 端末の「待機する」を押した場合に呼び出す。 */
+  onStandby(device: Device): void;
 }
 
 let devices: Device[] = [];
@@ -96,6 +96,9 @@ function render(): void {
       }
       const actions = document.createElement("div");
       actions.className = "actions";
+      const standbyButton = button("待機する", () => handlers.onStandby(device));
+      standbyButton.className = "start-standby primary";
+      standbyButton.dataset.deviceId = device.id;
       const shareButton = button("共有", () => void openShare(device));
       const renameButton = button("名前を変更", () => {
         target = device;
@@ -113,16 +116,25 @@ function render(): void {
         );
         revoke.dialog.showModal();
       });
+      standbyButton.setAttribute("aria-label", `${device.name}で待機する`);
       shareButton.setAttribute("aria-label", `${device.name}を共有`);
       renameButton.setAttribute("aria-label", `${device.name}の名前を変更`);
       revokeButton.setAttribute("aria-label", `${device.name}の登録を解除`);
-      actions.append(shareButton, renameButton, revokeButton);
+      actions.append(standbyButton, shareButton, renameButton, revokeButton);
       item.append(info, actions);
       return item;
     }),
   );
   setText(status, "登録済みの端末はありません。「端末を追加」を押して相手の端末を登録するか、「共有コードを入力」を押して共有された端末を追加してください。");
   status.hidden = devices.length > 0;
+}
+
+/** startingId には、マイクを準備している端末の ID を指定する。 */
+export function updateStandbyButtons(enabled: boolean, startingId: string | null): void {
+  for (const element of list.querySelectorAll<HTMLButtonElement>(".start-standby")) {
+    element.disabled = !enabled;
+    setText(element, element.dataset.deviceId === startingId ? "マイクを準備しています" : "待機する");
+  }
 }
 
 interface CodeRequest {
@@ -141,9 +153,7 @@ const openPairing = () =>
     issue: issuePairingCode,
     findResult(before) {
       const added = devices.find(({ id, addedAt }) => before.find((device) => device.id === id)?.addedAt !== addedAt);
-      if (!added) return null;
-      handlers.onAdded(added.id);
-      return `「${added.name}」を登録しました。`;
+      return added ? `「${added.name}」を登録しました。` : null;
     },
   });
 
@@ -211,10 +221,9 @@ async function submitShareCode(): Promise<void> {
   const code = redeem.input.value.normalize("NFKC").replaceAll(/\D/g, "");
   try {
     if (code.length !== 8) throw new HttpError(400);
-    const { id } = await redeemShareCode(code);
+    await redeemShareCode(code);
     redeem.dialog.close();
     await refreshDevices();
-    handlers.onAdded(id);
   } catch (error) {
     if (error instanceof LoginRequiredError) {
       redeem.dialog.close();
