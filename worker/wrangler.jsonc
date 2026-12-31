@@ -20,9 +20,7 @@
   },
   "exports": {
     "Registry": { "type": "durable-object", "storage": "sqlite" },
-    "CallRoom": { "type": "durable-object", "storage": "sqlite" },
-    // 1つの家族だけを扱っていた以前の版の Durable Object を、データごと削除する。以前の版をデプロイしていない場合は影響しない。
-    "FamilyHub": { "type": "durable-object", "state": "deleted" }
+    "CallRoom": { "type": "durable-object", "storage": "sqlite" }
   },
   "ratelimits": [
     // コードの試行回数の制限(ペアリングコードは接続元 IP アドレスごと、共有コードは子ごと)
