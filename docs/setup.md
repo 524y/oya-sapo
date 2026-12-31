@@ -207,7 +207,7 @@ Worker の **Access** タブにある「Protect this Worker behind Access」は�
 
 APK は、GitHub Actions または署名鍵を保管している PC で作成します。どちらの場合も、2回目以降の配布では、`app/build.gradle.kts` の `versionCode` を1つ増やし、`versionName` を変更します。`versionCode` が前回以下の場合は、端末での更新に失敗します。
 
-依存ライブラリを追加または更新した場合は、アプリに表示するライセンス(`app/src/main/res/raw/licenses.txt`)も更新します。WebRTC の部分は、`stream-webrtc-android` 1.3.10 に含まれる WebRTC M125 のソースに基づきます。
+依存ライブラリを追加または更新した場合は、アプリに表示するライセンス(`app/src/main/res/raw/licenses.txt`)も更新します。WebRTC の部分は、`io.github.webrtc-sdk:android` 150.7871.10 に含まれる WebRTC M150 のソースに基づきます。
 
 ### GitHub Actions で作成する
 
@@ -226,7 +226,7 @@ APK の作成は、毎回次の手順で行います。
 1. GitHub のリポジトリで **Actions** > **配布用の APK** を開き、**Run workflow** を選択する。ブランチは `main` とし、この版の変更内容を入力して実行する。
 2. 完了すると、[Releases](https://github.com/524y/oya-sapo/releases) に `v<versionName>` が公開され、APK を含む `oya-sapo.zip` が登録される。ログインしていない人もダウンロードできる。
 
-署名が手順7のフィンガープリントと一致しない場合と、同じ `versionName` がリリース済みの場合は、実行が失敗します。サーバーの URL とフィンガープリントは、`.github/workflows/release-apk.yml` に記載しています。
+ワークフローは、APK の作成、署名、公開を別々のジョブで行います。署名鍵を使用するのは、署名のジョブだけです。署名が手順7のフィンガープリントと一致しない場合と、同じ `versionName` がリリース済みの場合は、実行が失敗します。サーバーの URL とフィンガープリントは、`.github/workflows/release-apk.yml` に記載しています。
 
 ### PC で作成する
 

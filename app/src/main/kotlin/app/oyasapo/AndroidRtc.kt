@@ -36,7 +36,7 @@ interface DeviceRtcFactory : RtcConnection.Factory {
     fun muteOutput(muted: Boolean)
 }
 
-/** stream-webrtc-android による WebRTC の接続を作成する。 */
+/** io.github.webrtc-sdk:android による WebRTC の接続を作成する。 */
 class AndroidRtcFactory(private val context: Context) : DeviceRtcFactory {
     private val factory: PeerConnectionFactory
     private val eglContext: EglBase.Context
