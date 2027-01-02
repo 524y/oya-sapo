@@ -253,7 +253,7 @@ class OyaSapoAppTest {
 
     /** 「制限付き設定」は Android 15 以降だけに案内する。 */
     @Test
-    @Config(sdk = [29, 36])
+    @Config(sdk = [26, 29, 36])
     fun explainsRestrictedSettings() {
         setupCompleted = false
         missing = setOf(MissingItem.OVERLAY)
@@ -269,7 +269,7 @@ class OyaSapoAppTest {
 
     /** スイッチの場所と名前は、Android のバージョンによって異なる。 */
     @Test
-    @Config(sdk = [29, 36])
+    @Config(sdk = [26, 29, 36])
     fun explainsUnusedAppSwitch() {
         setupCompleted = false
         missing = setOf(MissingItem.UNUSED_APP_RESTRICTIONS)

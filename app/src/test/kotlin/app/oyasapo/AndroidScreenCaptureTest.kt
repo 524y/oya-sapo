@@ -27,7 +27,7 @@ import java.time.Duration
 /** 確認画面の表示、許可の結果の処理、停止の順序を確認する。OS の確認画面と取得した画面は、エミュレーターと実機で確認する。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    application = Application::class, sdk = [29, 36],
+    application = Application::class, sdk = [26, 29, 36],
     shadows = [FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class],
 )
 class AndroidScreenCaptureTest {
@@ -181,6 +181,7 @@ class AndroidScreenCaptureTest {
     }
 
     @Test
+    @Config(sdk = [29, 36])
     fun usesNotificationInBackground() {
         appVisible = false
         capture.request()
@@ -201,6 +202,7 @@ class AndroidScreenCaptureTest {
 
     /** 確認画面がほかのアプリの背面に隠れている間に依頼を受けた場合も、通知を表示する。 */
     @Test
+    @Config(sdk = [29, 36])
     fun usesNotificationForHiddenConsent() {
         capture.request()
         capture.attachConsent(activity)
@@ -296,6 +298,17 @@ class AndroidScreenCaptureTest {
         context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
         idle(1)
         assertConsentStarted()
+    }
+
+    /** Android 9 以前は、背面からの表示を制限しないため、重ね表示の権限は必要ない。 */
+    @Test
+    @Config(sdk = [26, 28])
+    fun opensConsentFromBackgroundOnOldVersions() {
+        appVisible = false
+        capture.request()
+        assertConsentStarted()
+        idle(3)
+        assertEquals("表示されない場合は通知する", "画面を見せる準備ができました", notificationTitle())
     }
 
     @Test

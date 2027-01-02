@@ -14,7 +14,6 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -172,7 +171,7 @@ class AndroidScreenCapture(
     }
 
     private fun showConsent() {
-        val allowed = appVisible() || Settings.canDrawOverlays(context)
+        val allowed = appVisible() || canOpenFromBackground(context)
         val shown = allowed && try {
             context.startActivity(ScreenConsentActivity.intent(context))
             true

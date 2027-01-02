@@ -28,7 +28,7 @@ android {
 
     defaultConfig {
         applicationId = "app.oyasapo"
-        minSdk = 29
+        minSdk = 26
         // 37 にすると、LAN 内の直接通信に ACCESS_LOCAL_NETWORK の許可が必要になる(設計書 第6章)。
         targetSdk = 36
         versionCode = 5

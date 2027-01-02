@@ -132,7 +132,7 @@ class CallService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_END = "app.oyasapo.END_CALL"
 
-        /** Android 10 には microphone 型がないため、型の指定を省略する。 */
+        /** Android 10 以前には microphone 型がないため、型の指定を省略する。 */
         private val MICROPHONE_TYPE =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             else 0

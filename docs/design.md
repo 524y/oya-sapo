@@ -373,10 +373,19 @@ stateDiagram-v2
 | 項目 | 値 | 理由 |
 |---|---|---|
 | `applicationId`、`namespace` | `app.oyasapo` | 所有者の決定。配布後は変更できない |
-| `minSdk` | 29(Android 10) | AQUOS sense4 の発売時の OS。所有者の SIM フリー版(SH-M15)は Android 12 に更新済み |
+| `minSdk` | 26(Android 8.0) | 古いタブレットでも使用できるようにする。7.0 まで下げることもできるが、音声、通知、回線の監視、アイコンに旧方式の処理が必要になる。Android 8 と 9 での動作の違いは、次の節を参照 |
 | `targetSdk` | 36(Android 16) | 37 にすると、LAN 内の直接通信に `ACCESS_LOCAL_NETWORK` の許可が必要になる |
 | ABI | `arm64-v8a`、`armeabi-v7a` | 実機向け |
 | 表示名 | おやサポ | 所有者の決定。親がホーム画面で読めるように、ひらがなとカタカナで表記する |
+
+### Android 8 と 9 での動作の違い
+
+| 項目 | 動作 | 理由 |
+|---|---|---|
+| 「他のアプリの上に重ねて表示」の許可 | 求めない。不足している設定としても報告しない | 背面からの画面の表示が制限されないため |
+| OS によるマイク入力の無音化 | 検知しない。閲覧ページに警告を表示しない | `isClientSilenced` が Android 10 で追加されたため。電話の通話中であることは検知できる |
+| 通話音量の最小値(Android 8 だけ) | 1 とする | `getStreamMinVolume()` が Android 9 で追加されたため |
+| サービスの型 | 指定しない | 型の指定が Android 10 で追加されたため。マニフェストの指定は無視される |
 
 ### 権限
 
@@ -384,7 +393,7 @@ stateDiagram-v2
 |---|---|---|
 | `RECORD_AUDIO` | 音声通話 | 初期設定 |
 | `POST_NOTIFICATIONS`(Android 13 以降) | 通話中の通知(相手の名前と終了ボタン)、確認画面を直接表示できない場合の通知 | 初期設定 |
-| `SYSTEM_ALERT_WINDOW` | 背面からの確認画面の表示。ほかのアプリの上に重ねる表示は行わない | 初期設定 |
+| `SYSTEM_ALERT_WINDOW`(Android 10 以降) | 背面からの確認画面の表示。ほかのアプリの上に重ねる表示は行わない | 初期設定 |
 | `WAKE_LOCK` | 自動ロックの防止 | マニフェストのみ |
 | `FOREGROUND_SERVICE_MICROPHONE`、`FOREGROUND_SERVICE_MEDIA_PROJECTION` | 通話と画面共有の継続 | マニフェストのみ |
 | 画面共有の許可 | 画面の取得 | **共有のたび**(任意の設定を行った端末では不要) |
@@ -419,7 +428,7 @@ adb shell appops set app.oyasapo PROJECT_MEDIA allow
 
 ### フォアグラウンドサービスの起動順序
 
-1. 通話の開始時(親がアプリを開き、前面にある間)に、`microphone` 型でサービスを開始する。Android 10 には `microphone` 型がないため、型の指定を省略する。
+1. 通話の開始時(親がアプリを開き、前面にある間)に、`microphone` 型でサービスを開始する。Android 10 以前には `microphone` 型がないため、型の指定を省略する。
 2. `createScreenCaptureIntent()` の結果を受け取ってから、`microphone | mediaProjection` 型で `startForeground()` を再度呼び出す。
 3. その後に `getMediaProjection()` を呼び出し、`MediaProjection.Callback` を登録して `VirtualDisplay` を生成する。
 
@@ -438,8 +447,8 @@ Android 15 以降では、`SYSTEM_ALERT_WINDOW` の権限を理由にサービ�
 | アプリの状態 | 表示方法 |
 |---|---|
 | 前面にある | 確認画面を直接表示する |
-| 背面にあり、`SYSTEM_ALERT_WINDOW` の権限がある | 確認画面を直接表示する。端末の製造元の制限などで3秒以内に表示されない場合は、通知を表示する |
-| 背面にあり、権限がない | 通知を表示する。通知のタップで確認画面を開く。通知も許可されていない場合は、親がアプリを開いた時点で確認画面を表示する |
+| 背面にあり、`SYSTEM_ALERT_WINDOW` の権限がある、または Android 9 以前 | 確認画面を直接表示する。端末の製造元の制限などで3秒以内に表示されない場合は、通知を表示する |
+| 背面にあり、権限がない(Android 10 以降) | 通知を表示する。通知のタップで確認画面を開く。通知も許可されていない場合は、親がアプリを開いた時点で確認画面を表示する |
 
 - 回答を待っている間に親がアプリを開いた場合や、子が再開を依頼した場合は、確認画面をもう一度前面に表示する。
 - 回答されないまま確認画面が非表示になった場合は、1秒後の状態に応じて処理する。アプリの画面が表示されている場合は、確認画面を前面に戻す。ほかのアプリやホーム画面が前面にある場合は、親の操作を妨げないように、通知を表示する。画面の消灯中とロック中は何も表示せず、ロックの解除後に処理する。
@@ -506,8 +515,8 @@ Android 11 のエミュレーターで、自動ロックの時間を15秒に設�
 
 | 検知する状態 | 検知の方法 | 子への通知(`audio.state`) |
 |---|---|---|
-| 電話の通話中 | `AudioManager` のモードが `MODE_IN_CALL` である。Android 12 以降は `OnModeChangedListener` で通知を受ける。Android 10 と 11 には通知がないため、通話中に1秒ごとに確認する | `inPhoneCall` |
-| OS によるマイク入力の無音化 | `AudioRecordingCallback` の `isClientSilenced` | `micSilenced` |
+| 電話の通話中 | `AudioManager` のモードが `MODE_IN_CALL` である。Android 12 以降は `OnModeChangedListener` で通知を受ける。Android 11 以前には通知がないため、通話中に1秒ごとに確認する | `inPhoneCall` |
+| OS によるマイク入力の無音化(Android 10 以降) | `AudioRecordingCallback` の `isClientSilenced` | `micSilenced` |
 
 - どちらの検知にも、電話に関する権限(`READ_PHONE_STATE` など)は必要ない。
 - アプリが設定するモードは `MODE_IN_COMMUNICATION` のため、電話の `MODE_IN_CALL` と区別できる。

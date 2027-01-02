@@ -25,7 +25,7 @@ import java.time.Duration
 
 /** AudioManager に対する操作を確認する。実際の音量と出力先は、実機で確認する。 */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [29, 36])
+@Config(application = Application::class, sdk = [26, 28, 29, 36])
 class AndroidCallAudioTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -246,7 +246,9 @@ class AndroidCallAudioTest {
         assertTrue(shadowOf(manager).lastAudioFocusRequest.audioFocusRequest.acceptsDelayedFocusGain())
     }
 
+    /** Android 10 以降 */
     @Test
+    @Config(sdk = [29, 36])
     fun reportsSilencedMicrophone() {
         start()
         changes = 0
@@ -283,7 +285,7 @@ class AndroidCallAudioTest {
 
     /** Android 11 以前 */
     @Test
-    @Config(sdk = [29])
+    @Config(sdk = [26, 29])
     @Suppress("DEPRECATION")
     fun usesSpeakerOnOldVersions() {
         start()

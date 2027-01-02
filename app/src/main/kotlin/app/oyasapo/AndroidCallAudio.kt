@@ -45,6 +45,9 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
     private var previousLevel: Int? = null
 
     private val maxLevel = manager.getStreamMaxVolume(STREAM)
+    /** Android 8 には、最小の音量を取得する方法がない。OS は、通話音量の最小値を 1 としている。 */
+    private val minLevel =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) manager.getStreamMinVolume(STREAM) else 1
     private val level: Int get() = manager.getStreamVolume(STREAM)
 
     override val volume: Int get() = (100.0 * level / maxLevel).roundToInt()
@@ -70,9 +73,10 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
         volumeObserver.onChange(true)
     }
 
-    /** 電話の通話中などに、OS がマイク入力を無音にしたことを検知する。 */
+    /** 電話の通話中などに、OS がマイク入力を無音にしたことを検知する。Android 9 以前には、検知する方法がない。 */
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
             val onChange = onChange ?: return
             // ほかのアプリの録音も通知されるため、WebRTC が使用する入力元だけを対象とする。
             val silenced = configs.any {
@@ -174,7 +178,7 @@ class AndroidCallAudio(private val context: Context, private val muteOutput: (Bo
     }
 
     private fun levelOf(percent: Int): Int =
-        (maxLevel * percent / 100.0).roundToInt().coerceAtLeast(manager.getStreamMinVolume(STREAM))
+        (maxLevel * percent / 100.0).roundToInt().coerceAtLeast(minLevel)
 
     private fun setSpeaker(on: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

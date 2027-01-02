@@ -236,7 +236,10 @@ export class Device {
     return [
       { name: "マイク", granted: granted("RECORD_AUDIO") },
       ...(sdk >= 33 ? [{ name: "通知", granted: granted("POST_NOTIFICATIONS") }] : []),
-      { name: "他のアプリの上に重ねて表示", granted: /: allow/.test(await mode("SYSTEM_ALERT_WINDOW")) },
+      // Android 9 以前では、許可がなくても背面から確認画面を表示できる。
+      ...(sdk >= 29
+        ? [{ name: "他のアプリの上に重ねて表示", granted: /: allow/.test(await mode("SYSTEM_ALERT_WINDOW")) }]
+        : []),
       ...(sdk >= 30
         ? [{ name: "使用していないときの制限の解除", granted: /: ignore/.test(await mode("AUTO_REVOKE_PERMISSIONS_IF_UNUSED")) }]
         : []),

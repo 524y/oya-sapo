@@ -28,7 +28,7 @@ import java.time.Duration
 /** 送信する映像の大きさ、回転、フレームの間隔を確認する。エンコードと画素は、エミュレーターと実機で確認する。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    application = Application::class, sdk = [29, 36],
+    application = Application::class, sdk = [26, 29, 36],
     shadows = [FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class],
 )
 class ScreenCapturerTest {

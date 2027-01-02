@@ -55,7 +55,7 @@ import java.time.Duration
 /** サーバーと WebRTC を置き換え、通話の開始から終了までの、サービス、通知、画面の取得、自動ロックの防止を確認する。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    application = CallTestApplication::class, sdk = [29, 36], qualifiers = "ja",
+    application = CallTestApplication::class, sdk = [26, 29, 36], qualifiers = "ja",
     shadows = [
         FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class,
         FakeNotificationManager::class,

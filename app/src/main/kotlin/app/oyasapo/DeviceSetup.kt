@@ -3,6 +3,7 @@ package app.oyasapo
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -12,6 +13,14 @@ import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.core.content.edit
 import app.oyasapo.call.protocol.MissingItem
 import java.util.concurrent.ExecutionException
+
+/**
+ * ほかのアプリの使用中に、確認画面を表示できる場合は true。
+ *
+ * Android 9 以前は、背面からの画面の表示を制限しないため、「他のアプリの上に重ねて表示」の許可は必要ない。
+ */
+fun canOpenFromBackground(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)
 
 /** 親の端末で不足している設定の確認と、初期設定の案内の状態。メインスレッドで使用する。 */
 class DeviceSetup(private val context: Context) {
@@ -32,7 +41,7 @@ class DeviceSetup(private val context: Context) {
      * @param onResult Android 10 では「使用していないアプリ」の制限の確認に時間がかかるため、完了後にもう一度呼び出す。
      */
     fun check(sharingScreen: Boolean, onResult: (Set<MissingItem>) -> Unit) {
-        if (!sharingScreen) overlayAllowed = Settings.canDrawOverlays(context)
+        if (!sharingScreen) overlayAllowed = canOpenFromBackground(context)
         val status = PackageManagerCompat.getUnusedAppRestrictionsStatus(context)
         status.addListener(
             {

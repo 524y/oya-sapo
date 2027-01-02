@@ -46,7 +46,7 @@ import java.time.Duration
 /** 最も古い版と targetSdk の版で、画面、権限の要求、サービスの動作を確認する。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(
-    sdk = [29, 36],
+    sdk = [26, 29, 36],
     shadows = [FakeMediaProjectionManager::class, FakeMediaProjection::class, FakeVirtualDisplay::class],
 )
 class LaunchTest {
@@ -56,6 +56,9 @@ class LaunchTest {
     private val app = ApplicationProvider.getApplicationContext<OyaSapoApplication>()
     private val controller get() = app.controller
     private val hasNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    /** Android 9 以前は、許可がなくても背面から確認画面を表示できるため、案内しない。 */
+    private val needsOverlayPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     private fun launch(): ActivityScenario<MainActivity> = ActivityScenario.launch(MainActivity::class.java)
 
@@ -89,13 +92,15 @@ class LaunchTest {
 
         allowMicrophone()
         scenario.reopen()
-        compose.onNodeWithText("他のアプリの上に重ねて表示").assertIsDisplayed()
-        compose.onNodeWithText("設定画面を開く").performScrollTo().performClick()
-        compose.waitForIdle()
-        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, scenario.nextIntent()?.action)
+        if (needsOverlayPermission) {
+            compose.onNodeWithText("他のアプリの上に重ねて表示").assertIsDisplayed()
+            compose.onNodeWithText("設定画面を開く").performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, scenario.nextIntent()?.action)
 
-        ShadowSettings.setCanDrawOverlays(true)
-        scenario.reopen()
+            ShadowSettings.setCanDrawOverlays(true)
+            scenario.reopen()
+        }
         if (MissingItem.UNUSED_APP_RESTRICTIONS in controller.missing.value) {
             compose.onNodeWithText("使用していないときの制限の解除").assertIsDisplayed()
             compose.onNodeWithText("設定画面を開く").performScrollTo().performClick()
@@ -113,7 +118,8 @@ class LaunchTest {
         controller.completeSetup()
         val scenario = launch()
         compose.onNodeWithText("端末の登録").assertIsDisplayed()
-        assertTrue(MissingItem.OVERLAY in controller.missing.value)
+        assertTrue(MissingItem.MICROPHONE in controller.missing.value)
+        assertEquals(needsOverlayPermission, MissingItem.OVERLAY in controller.missing.value)
         assertTrue("新しいプロセスでも保持する", DeviceSetup(app).completed)
         assertNull(scenario.nextIntent())
     }
@@ -155,6 +161,7 @@ class LaunchTest {
 
     /** 画面共有中は、OS が「他のアプリの上に重ねて表示」を一時的に許可するため、不足の判定を更新しない。 */
     @Test
+    @Config(sdk = [29, 36])
     fun keepsOverlayStatusWhileSharing() {
         val setup = DeviceSetup(app)
         ShadowSettings.setCanDrawOverlays(false)
@@ -188,6 +195,8 @@ class LaunchTest {
         FakeMediaProjectionManager.reset()
         controller.screenCapture.start { events += it }
         controller.screenCapture.request()
+        // Android 9 以前では、背面でも確認画面を直接開く。この後に開く画面だけを確認するため、ここまでの記録を削除する。
+        shadowOf(app).clearNextStartedActivities()
         return Robolectric.buildActivity(ScreenConsentActivity::class.java).setup()
     }
 
@@ -201,8 +210,9 @@ class LaunchTest {
         shadowOf(consent).receiveResult(shadowOf(consent).nextStartedActivityForResult.intent, Activity.RESULT_CANCELED, null)
     }
 
-    /** 画面共有の許可の結果を受け取ってから、mediaProjection 型を追加する。 */
+    /** 画面共有の許可の結果を受け取ってから、mediaProjection 型を追加する。サービスの型は、Android 10 以降だけにある。 */
     @Test
+    @Config(sdk = [29, 36])
     fun changesServiceType() {
         val microphone = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         val service = Robolectric.buildService(CallService::class.java, Intent()).create().startCommand(0, 1)
